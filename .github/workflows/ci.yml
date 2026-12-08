@@ -236,12 +236,44 @@ jobs:
           free -m
           df -h /
           docker system df
+      # Unlike the split image-worker base, the video image inherits the full
+      # upstream CUDA layer. Have the daemon register its immutable layers
+      # before BuildKit exports the new layers into that same image store.
+      - name: Seed the local immutable I2V runtime layers
+        id: i2v_base
+        run: |
+          set -euo pipefail
+          base="$(awk '$1 == "FROM" && NF == 2 {print $2}' Dockerfile.i2v-worker)"
+          [[ "$base" =~ ^pytorch/pytorch:[a-zA-Z0-9._-]+@sha256:[0-9a-f]{64}$ ]]
+          docker pull --platform=linux/amd64 "$base"
+          docker image inspect --format '{{json .RootFS.Layers}}' "$base" > "$RUNNER_TEMP/i2v-base-layers.json"
+          printf 'image=%s\n' "$base" >> "$GITHUB_OUTPUT"
       - name: Build model-free DaSiWa I2V worker image
-        run: >-
-          docker build
-          --file Dockerfile.i2v-worker
-          --tag gen-automation-i2v-worker:test
-          .
+        run: |
+          set -euo pipefail
+          (
+            while :; do
+              date -u '+build sample %FT%TZ'
+              df -Pm /var/lib/docker
+              df -Pi /var/lib/docker
+              awk '/^(MemAvailable|SwapFree):/' /proc/meminfo
+              sleep 20
+            done
+          ) &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          docker build --progress=plain --file Dockerfile.i2v-worker --tag gen-automation-i2v-worker:test .
+          docker image inspect --format '{{json .RootFS.Layers}}' gen-automation-i2v-worker:test > "$RUNNER_TEMP/i2v-built-layers.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          base = json.loads((root / "i2v-base-layers.json").read_text())
+          built = json.loads((root / "i2v-built-layers.json").read_text())
+          if not base or len(built) <= len(base) or built[:len(base)] != base:
+              raise SystemExit("I2V export did not preserve the pinned base layers")
+          print(f"Verified {len(base)} inherited and {len(built) - len(base)} new image layers")
+          PY
       - name: Smoke-test DaSiWa I2V worker Python runtime
         run: >-
           docker run --rm --user 10002:10002
@@ -263,10 +295,13 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
       - name: Release tested i2v-worker image and unused build cache
+        env:
+          I2V_BASE: ${{ steps.i2v_base.outputs.image }}
         run: |
           set -euo pipefail
           test -s i2v-worker.spdx.json
           docker image rm gen-automation-i2v-worker:test
+          docker image rm "$I2V_BASE"
           docker builder prune --all --force
           free -m
           df -h /
