@@ -248,6 +248,7 @@ COPY src/gen_automation/domain/deliverability.py ./src/gen_automation/domain/del
 COPY src/gen_automation/domain/generation_limits.py ./src/gen_automation/domain/generation_limits.py
 COPY src/gen_automation/domain/private_delivery.py ./src/gen_automation/domain/private_delivery.py
 COPY src/gen_automation/domain/signing.py ./src/gen_automation/domain/signing.py
+COPY src/gen_automation/domain/worker_media.py ./src/gen_automation/domain/worker_media.py
 COPY --from=salad-queue-worker-builder --chmod=0555 \
     /out/salad-http-job-queue-worker \
     /usr/local/bin/salad-http-job-queue-worker

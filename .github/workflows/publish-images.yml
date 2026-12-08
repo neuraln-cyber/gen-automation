@@ -137,6 +137,7 @@ jobs:
             src/gen_automation/domain/generation_limits.py
             src/gen_automation/domain/private_delivery.py
             src/gen_automation/domain/signing.py
+            src/gen_automation/domain/worker_media.py
           )
           candidate="$(
             git log -1 --format=%H "$SOURCE_SHA" -- "${worker_inputs[@]}"
@@ -328,6 +329,7 @@ jobs:
             src/gen_automation/i2v_worker
             src/gen_automation/domain/__init__.py
             src/gen_automation/domain/private_delivery.py
+            src/gen_automation/domain/worker_media.py
             scripts/i2v-runpod-entrypoint.sh
             scripts/install-h3-native-nodes.sh
             scripts/verify-h3-comfy-nodes.py

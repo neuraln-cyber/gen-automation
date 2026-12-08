@@ -12,6 +12,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import cast
 
+from gen_automation.domain.worker_media import comfy_media_environment
 from gen_automation.i2v_worker.artifacts import S3ModelBootstrapper
 from gen_automation.i2v_worker.comfy import ComfyClient
 from gen_automation.i2v_worker.face_stabilizer import (
@@ -415,6 +416,7 @@ def _child_environment() -> dict[str, str]:
         for key, value in os.environ.items()
         if key in allowed or key.startswith(prefixes)
     }
+    environment.update(comfy_media_environment(os.environ, video=True))
     environment.update(
         {
             "DO_NOT_TRACK": "1",

@@ -212,7 +212,10 @@ jobs:
           docker run --rm
           --entrypoint /opt/worker-venv/bin/python
           gen-automation-gpu-worker:test
-          -c 'import gen_automation.gpu_worker.main'
+          -c 'import os, subprocess, sys; import gen_automation.gpu_worker.main as worker;
+          assert os.geteuid() != 0;
+          subprocess.run([sys.executable, "/opt/worker-media-tools/verify.py", "torch-first"],
+          env=worker.build_comfy_environment(os.environ), check=True)'
       - name: Generate GPU worker image SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
@@ -241,10 +244,13 @@ jobs:
           .
       - name: Smoke-test DaSiWa I2V worker Python runtime
         run: >-
-          docker run --rm
+          docker run --rm --user 10002:10002
           --entrypoint /opt/i2v-venv/bin/python
           gen-automation-i2v-worker:test
-          -c 'import runpod; import gen_automation.i2v_worker.runpod_handler; import gen_automation.i2v_worker.runpod_pod_api; assert runpod.__version__ == "1.11.0"'
+          -c 'import os, subprocess, sys, runpod; import gen_automation.i2v_worker.runpod_handler; import gen_automation.i2v_worker.runpod_pod_api;
+          from gen_automation.i2v_worker.supervisor import _child_environment;
+          assert os.geteuid() != 0 and runpod.__version__ == "1.11.0";
+          subprocess.run([sys.executable, "/opt/worker-media-tools/verify.py", "torch-first"], env=_child_environment(), check=True)'
       - name: Generate DaSiWa I2V worker image SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:

@@ -32,6 +32,7 @@ I2V_INPUTS = (
     "src/gen_automation/i2v_worker",
     "src/gen_automation/domain/__init__.py",
     "src/gen_automation/domain/private_delivery.py",
+    "src/gen_automation/domain/worker_media.py",
     "scripts/i2v-runpod-entrypoint.sh",
     "scripts/install-h3-native-nodes.sh",
     "scripts/verify-h3-comfy-nodes.py",
@@ -252,6 +253,7 @@ def test_worker_publication_is_keyed_only_by_the_exact_worker_inputs() -> None:
         "src/gen_automation/domain/generation_limits.py",
         "src/gen_automation/domain/private_delivery.py",
         "src/gen_automation/domain/signing.py",
+        "src/gen_automation/domain/worker_media.py",
     ):
         assert worker_input in worker_job
     assert 'git ls-tree -r "$1" -- "${worker_inputs[@]}"' in worker_job

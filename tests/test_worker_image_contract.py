@@ -286,6 +286,10 @@ def test_worker_image_copies_only_its_runtime_package_and_direct_domain_imports(
             "./src/gen_automation/domain/private_delivery.py"
         ),
         "COPY src/gen_automation/domain/signing.py ./src/gen_automation/domain/signing.py",
+        (
+            "COPY src/gen_automation/domain/worker_media.py "
+            "./src/gen_automation/domain/worker_media.py"
+        ),
     ]
     assert "COPY src ./src" not in dockerfile
 
@@ -319,6 +323,7 @@ def test_worker_domain_copy_contract_matches_the_transitive_runtime_import_graph
         "gen_automation.domain.generation_limits",
         "gen_automation.domain.private_delivery",
         "gen_automation.domain.signing",
+        "gen_automation.domain.worker_media",
     }
     dockerfile = _dockerfile()
     for module_name in transitive_domain_imports:

@@ -41,6 +41,11 @@ def verify() -> None:
     libs = [p for p in mapped if p.name.startswith("libavutil.so.")]
     for soname in ("libssl.so.3", "libcrypto.so.3"):
         assert {p for p in mapped if p.name == soname} == {(prefix / "lib" / soname).resolve()}
+    if sys.version_info[:2] == (3, 11):
+        for soname in ("libgcc_s.so.1", "libstdc++.so.6"):
+            assert {p for p in mapped if p.name.startswith(soname)} == {
+                (prefix / "lib" / soname).resolve()
+            }
     assert len(libs) == 1 and libs[0].is_relative_to(prefix)
     native = ctypes.CDLL(str(libs[0])).av_version_info
     native.restype = ctypes.c_char_p

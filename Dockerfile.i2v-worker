@@ -186,9 +186,10 @@ RUN /opt/conda/bin/python /tmp/install-worker-security.py /tmp/requirements-work
 
 COPY requirements-i2v-worker.lock ./requirements-i2v-worker.lock
 COPY --from=verified-media /opt/worker-media /opt/worker-media
-# Use the same locked OpenSSL ABI for CPython, requests, PyAV and OpenCV.
+# This older CUDA base also lacks CXXABI_1.3.15 required by FFmpeg/OpenVINO.
+# Use the lock's GCC/C++ pair, as well as its OpenSSL pair, for the Python worker.
 # Do not place the media libdir ahead of the provider's NVIDIA driver libraries.
-ENV LD_PRELOAD=/opt/worker-media/lib/libcrypto.so.3:/opt/worker-media/lib/libssl.so.3 \
+ENV LD_PRELOAD=/opt/worker-media/lib/libcrypto.so.3:/opt/worker-media/lib/libssl.so.3:/opt/worker-media/lib/libgcc_s.so.1:/opt/worker-media/lib/libstdc++.so.6 \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 COPY media-runtime/bind.py media-runtime/native_loader.py media-runtime/verify.py /opt/worker-media-tools/
 
@@ -336,6 +337,7 @@ LABEL org.opencontainers.image.lokken-workflow.revision="f2dd2b315ea27c0a340ba7f
 
 COPY src/gen_automation/domain/__init__.py ./src/gen_automation/domain/__init__.py
 COPY src/gen_automation/domain/private_delivery.py ./src/gen_automation/domain/private_delivery.py
+COPY src/gen_automation/domain/worker_media.py ./src/gen_automation/domain/worker_media.py
 COPY src/gen_automation/i2v_worker ./src/gen_automation/i2v_worker
 COPY src/gen_automation/i2v_worker/comfy_h3_node.py /opt/comfyui/custom_nodes/GenAutomationH3/__init__.py
 COPY scripts/verify-h3-comfy-nodes.py /opt/i2v/bin/verify-h3-comfy-nodes.py
