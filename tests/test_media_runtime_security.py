@@ -42,14 +42,14 @@ def test_workers_ship_one_media_stack_with_pinned_python_abi(abi, dockerfile, pi
     if abi == 311:
         expected_preload += (
             ":/opt/worker-media/lib/libgcc_s.so.1:/opt/worker-media/lib/libstdc++.so.6"
-            ":/opt/worker-media/lib/libjpeg.so.8"
-        )
-        assert packages["libjpeg-turbo-3.2.1-h7cc23a3_0.conda"] == (
-            "2f7d092a3212884825c43814575225fde8a9190611bc0e38c55e0dae45e329ac"
         )
         assert packages["libstdcxx-16.2.0-h934c35e_7.conda"] == (
             "fa7018298629fc429971fffd6ecba3d27a7b02e4e890d6a93ea01ffebe8cb745"
         )
+    expected_preload += ":/opt/worker-media/lib/libjpeg.so.8"
+    assert packages["libjpeg-turbo-3.2.1-h7cc23a3_0.conda"] == (
+        "2f7d092a3212884825c43814575225fde8a9190611bc0e38c55e0dae45e329ac"
+    )
     assert [
         line.split("=", 1)[1].split()[0]
         for line in docker.splitlines()
@@ -78,20 +78,20 @@ def test_explicit_lock_rejects_bad_origin_hash_or_duplicate(tmp_path, line):
     "value", [None, "bad.so", "/other/bad.so", "pinned", "video", "pinned-plus-bad"]
 )
 def test_comfy_children_can_inherit_only_exact_verified_native_abi(monkeypatch, value):
-    from gen_automation.domain.worker_media import I2V_MEDIA_PRELOAD, MEDIA_TLS_PRELOAD
+    from gen_automation.domain.worker_media import I2V_MEDIA_PRELOAD, IMAGE_MEDIA_PRELOAD
     from gen_automation.gpu_worker.main import build_comfy_environment
     from gen_automation.i2v_worker.supervisor import _child_environment, _queue_environment
 
     value = {
-        "pinned": MEDIA_TLS_PRELOAD,
+        "pinned": IMAGE_MEDIA_PRELOAD,
         "video": I2V_MEDIA_PRELOAD,
-        "pinned-plus-bad": MEDIA_TLS_PRELOAD + ":bad",
+        "pinned-plus-bad": IMAGE_MEDIA_PRELOAD + ":bad",
     }.get(value, value)
     if value is None:
         monkeypatch.delenv("LD_PRELOAD", raising=False)
     else:
         monkeypatch.setenv("LD_PRELOAD", value)
-    expected = MEDIA_TLS_PRELOAD if value == MEDIA_TLS_PRELOAD else None
+    expected = IMAGE_MEDIA_PRELOAD if value == IMAGE_MEDIA_PRELOAD else None
     assert build_comfy_environment({"LD_PRELOAD": value or ""}).get("LD_PRELOAD") == expected
     assert _child_environment().get("LD_PRELOAD") == (
         I2V_MEDIA_PRELOAD if value == I2V_MEDIA_PRELOAD else None

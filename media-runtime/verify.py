@@ -45,14 +45,16 @@ def verify() -> None:
     libs = [p for p in mapped if p.name.startswith("libavutil.so.")]
     for soname in ("libssl.so.3", "libcrypto.so.3"):
         assert {p for p in mapped if p.name == soname} == {(prefix / "lib" / soname).resolve()}
+    native_abis = ["libjpeg.so.8"]
     if sys.version_info[:2] == (3, 11):
-        for soname in ("libgcc_s.so.1", "libstdc++.so.6", "libjpeg.so.8"):
-            assert {p for p in mapped if p.name.startswith(soname)} == {
-                (prefix / "lib" / soname).resolve()
-            }
-        # Ask the process-wide loader; opening a new private handle by path
-        # would not catch Comfy or Pillow selecting a conflicting base JPEG.
-        assert ctypes.CDLL(None).jpeg12_write_raw_data
+        native_abis.extend(("libgcc_s.so.1", "libstdc++.so.6"))
+    for soname in native_abis:
+        assert {p for p in mapped if p.name.startswith(soname)} == {
+            (prefix / "lib" / soname).resolve()
+        }
+    # Ask the process-wide loader; opening a new private handle by path
+    # would not catch Comfy or Pillow selecting a conflicting base JPEG.
+    assert ctypes.CDLL(None).jpeg12_write_raw_data
     assert len(libs) == 1 and libs[0].is_relative_to(prefix)
     native = ctypes.CDLL(str(libs[0])).av_version_info
     native.restype = ctypes.c_char_p
