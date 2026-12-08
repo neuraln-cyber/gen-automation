@@ -61,6 +61,8 @@ def test_builder_and_gpu_runtime_bases_are_exact_digest_pins() -> None:
 
     assert dockerfile.splitlines()[0] == f"# syntax={DOCKERFILE_FRONTEND}"
     assert from_lines == [
+        "FROM python:3.12.16-slim@sha256:"
+        "8523d6abeb48ceae0b7240d30c5808fc26cb79c1a635bacdf19cf3baecfbec07 AS verified-media",
         f"FROM {GO_IMAGE} AS salad-queue-worker-builder",
         f"FROM {PYTORCH_IMAGE} AS pytorch-runtime",
         "FROM pytorch-runtime AS pytorch-runtime-split",
@@ -68,7 +70,8 @@ def test_builder_and_gpu_runtime_bases_are_exact_digest_pins() -> None:
     ]
     assert all(
         re.fullmatch(r"FROM \S+@sha256:[0-9a-f]{64}(?: AS [a-z0-9-]+)?", line)
-        for line in (from_lines[0], from_lines[1], from_lines[3])
+        for line in from_lines
+        if line != "FROM pytorch-runtime AS pytorch-runtime-split"
     )
     assert not re.search(r"^ARG\s+\w*(?:BASE|IMAGE)", dockerfile, flags=re.MULTILINE)
 
@@ -369,7 +372,6 @@ def test_python_dependencies_are_hash_locked_and_cuda_stack_matches_base() -> No
     for dependency in (
         "dill==0.4.1",
         "matplotlib==3.11.1",
-        "opencv-python-headless==4.14.0.94",
         "piexif==1.1.3",
         "scikit-image==0.26.0",
         "segment-anything==1.0",
