@@ -171,8 +171,8 @@ def resolve_generation_settings(
             raise MediaError(str(error)) from None
     if not settings.match_source_aspect:
         return settings
-    if settings.h3_model_variant == "eros_beta7_lokken":
-        if settings.h3_lokken is None:
+    if settings.h3_model_variant in {"eros_beta7_lokken", "eros_v1"}:
+        if settings.h3_lokken is None and settings.h3_v1 is None:
             raise MediaError("Lokken recipe is missing")
         # These fields describe aspect, not the base tensor size. Rounding to
         # the MP grid here and again in lokken_geometry changes some aspects.
@@ -435,6 +435,12 @@ def finalize_native_video(
 
         lokken = lokken_geometry(settings)
         output_width, output_height = lokken.output_width, lokken.output_height
+    v1_geometry = None
+    if settings.h3_v1 is not None:
+        from gen_automation.i2v_worker.eros_v1 import geometry
+
+        v1_geometry = geometry(settings)
+        output_width, output_height = v1_geometry.output_width, v1_geometry.output_height
     # Native ComfyUI H264 may omit SAR entirely. Keep the encoded pictures,
     # but explicitly signal square pixels in the bitstream before validation.
     # This also covers the diagnostic base clip and exact-canvas final exports;
@@ -511,6 +517,8 @@ def finalize_native_video(
         if settings.match_source_resolution
         else (settings.width, settings.height)
     )
+    if v1_geometry is not None:
+        base_width, base_height = v1_geometry.base_width, v1_geometry.base_height
     if lokken is not None:
         base_width, base_height = lokken.base_width, lokken.base_height
     metadata.update(
@@ -518,7 +526,9 @@ def finalize_native_video(
             "native_width": base_width,
             "native_height": base_height,
             "upscale": (
-                "lokken_3d_refine_rtx"
+                ("eros_v1_2d_refine" if settings.h3_v1.mode == "full" else "none")
+                if settings.h3_v1 is not None
+                else "lokken_3d_refine_rtx"
                 if lokken is not None
                 else "h3_latent_refine"
                 if (base_width, base_height) != (settings.width, settings.height)
@@ -527,7 +537,9 @@ def finalize_native_video(
             "loop_mode": "none",
             "loop_count": 1,
             "source_fit": (
-                "native_reference_and_two_pass_center_crop_guides"
+                "eros_v1_reference_and_frame_zero"
+                if settings.h3_v1 is not None
+                else "native_reference_and_two_pass_center_crop_guides"
                 if lokken is not None
                 else "native_reference_match"
                 if settings.h3_model_variant in {"eros_beta5", "eros_beta7"}

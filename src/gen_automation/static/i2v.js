@@ -17,7 +17,9 @@
   const h3DiagnosticsEnabled = root.dataset.h3DiagnosticsEnabled === "true";
   const h3FirstFrameEnabled = root.dataset.h3FirstFrameEnabled === "true";
   const erosAuthorRecipe = isH3 && h3ModelVariant === "eros_beta5" && root.dataset.erosAuthorRecipe === "true";
+  const erosV1 = isH3 && h3ModelVariant === "eros_v1";
   const lokken = isH3 && h3ModelVariant === "eros_beta7_lokken";
+  const v1Defaults = {mode: "full", attention: "sla", base_megapixels: 0.3, target_megapixels: 1};
   const erosBeta7 = isH3 && ["eros_beta7", "eros_beta7_lokken"].includes(h3ModelVariant);
   const lokkenDefaults = {base_megapixels: 0.3, target_megapixels: 1, rtx_scale: 1.2, grain_strength: 0.005, encoder_preset: "medium"};
   const maxImageBytes = Number(root.dataset.maxImageBytes || 0);
@@ -105,6 +107,7 @@
     h3_denoise: 1, h3_refine_steps: erosBeta7 ? 3 : (h3ModelVariant === "eros_beta5" ? 4 : 1), h3_refine_cfg: 1, h3_refine_denoise: erosBeta7 ? 0.3 : 0.2,
     h3_refine_sampler: null, h3_refine_scheduler: "simple",
   };
+  if (erosV1) Object.assign(h3SamplingDefaults, {steps: 8, cfg: 1, sampler: "lcm", scheduler: "simple", video_shift: 12, audio_shift: 3, h3_attention_backend: "comfy_kitchen", h3_image_mode: "first_frame", h3_refine_steps: 3, h3_refine_denoise: 0.3, h3_refine_scheduler: "linear_quadratic", h3_v1: {...v1Defaults}});
   if (erosAuthorRecipe) Object.assign(h3SamplingDefaults, {
     steps: 6, sampler: "er_sde", scheduler: "beta57", h3_attention_backend: "comfy_kitchen",
   });
@@ -116,7 +119,7 @@
   if (isH3 && ["eros_beta5", "eros_beta7"].includes(h3ModelVariant)) h3SamplingDefaults.h3_latent_contrast = 1;
   if (isH3 && h3AdvancedSamplingEnabled) Object.assign(workerSettingDefaults, h3SamplingDefaults);
   if (isH3 && ["eros_beta5", "eros_beta7"].includes(h3ModelVariant)) Object.assign(workerSettingDefaults, {width: 768, height: 1344});
-  if (lokken) Object.assign(workerSettingDefaults, h3SamplingDefaults, {
+  if (lokken || erosV1) Object.assign(workerSettingDefaults, h3SamplingDefaults, {
     width: 768, height: 1344, h3_model_variant: h3ModelVariant,
   });
   let saveTimer = null;
@@ -401,7 +404,7 @@
     if (resolutionError) throw new Error(resolutionError);
     const numbers = new Set(["frame_count", "fps", "width", "height", "seed", "steps", "high_end_step", "cfg", "high_shift", "low_shift", "loop_count", "video_shift", "audio_shift", "h3_denoise", "h3_refine_steps", "h3_refine_cfg", "h3_refine_denoise", "h3_latent_contrast"]);
     advanced.querySelectorAll("input[name], select[name]").forEach((field) => {
-      if (field.name.startsWith("lokken_")) return;
+      if (field.name.startsWith("lokken_") || field.name.startsWith("v1_")) return;
       if (field.type === "checkbox") settings[field.name] = field.checked;
       else if (numbers.has(field.name)) settings[field.name] = Number(field.value);
       else settings[field.name] = field.value;
@@ -413,6 +416,10 @@
       ]));
     }
     const authorization = root.querySelector("#i2v-runpod-authorization");
+    if (erosV1) settings.h3_v1 = {
+      mode: form.elements.v1_mode.value, attention: form.elements.v1_attention.value,
+      base_megapixels: Number(form.elements.lokken_base_megapixels.value), target_megapixels: Number(form.elements.lokken_target_megapixels.value),
+    };
     settings.runpod_authorization = authorization?.checked ? "written_permission" : "sfw";
     if (isH3) {
       if (h3AdvancedSamplingEnabled) {
@@ -438,6 +445,13 @@
       Object.entries({...lokkenDefaults, ...resolved.h3_lokken}).forEach(([name, value]) => {
         form.elements[`lokken_${name}`].value = String(value);
       });
+    }
+    if (erosV1) {
+      const o = {...v1Defaults, ...resolved.h3_v1};
+      form.elements.v1_mode.value = o.mode;
+      form.elements.v1_attention.value = o.attention;
+      form.elements.lokken_base_megapixels.value = o.base_megapixels;
+      form.elements.lokken_target_megapixels.value = o.target_megapixels;
     }
     // Reusing a saved snapshot without the new field keeps its historical mode.
     if (isH3 && ["eros_beta5", "eros_beta7"].includes(h3ModelVariant)) {
@@ -493,7 +507,7 @@
   }
 
   function syncAspectControls() {
-    if (lokken) {
+    if (lokken || erosV1) {
       const automatic = Boolean(form.elements.match_source_aspect.checked);
       form.elements.width.disabled = automatic;
       form.elements.height.disabled = automatic;
@@ -501,6 +515,10 @@
       form.elements.match_source_resolution.disabled = true;
       const w = automatic ? state.selected?.sourceWidth : Number(form.elements.width.value);
       const h = automatic ? state.selected?.sourceHeight : Number(form.elements.height.value);
+      if (erosV1) {
+        const preview = form.elements.v1_mode.value === "preview";
+        ["h3_refine_steps", "h3_refine_denoise", "h3_refine_scheduler"].forEach(name => {form.elements[name].disabled = preview;});
+      }
       if (!(w > 0 && h > 0)) return;
       // Python round/Comfy use ties-to-even, unlike JavaScript Math.round.
       const evenRound = (v) => v % 1 === 0.5 ? 2 * Math.round(v / 2) : Math.round(v);
@@ -510,13 +528,15 @@
       };
       const base = canvas(w, h, Number(form.elements.lokken_base_megapixels.value));
       const refine = canvas(...base, Number(form.elements.lokken_target_megapixels.value));
-      const scale = Number(form.elements.lokken_rtx_scale.value);
+      const scale = erosV1 ? 1 : Number(form.elements.lokken_rtx_scale.value);
       const out = refine.map((v) => Math.max(8, evenRound(Math.trunc(v * scale) / 8) * 8));
       if (automatic) {
         form.elements.width.value = String(w);
         form.elements.height.value = String(h);
       }
-      q("[data-resolution-summary]").textContent = `Base ${base.join(" × ")} → 3D upscale/refinement ${refine.join(" × ")} → RTX output ${out.join(" × ")} · first-pass audio, 24 fps.`;
+      q("[data-resolution-summary]").textContent = erosV1
+        ? `Preview ${base.join(" × ")} · ${form.elements.v1_mode.value === "full" ? `refined output ${refine.join(" × ")}` : "no second pass"} · 24 fps.`
+        : `Base ${base.join(" × ")} → 3D upscale/refinement ${refine.join(" × ")} → RTX output ${out.join(" × ")} · first-pass audio, 24 fps.`;
       return;
     }
     const modeSummary = q("[data-image-mode-summary]");
@@ -929,7 +949,7 @@
       form.elements.negative_prompt.value = draft.negative_prompt || "";
       form.elements.batch_count.value = draft.batch_count || "1";
       const modelChanged = isH3 && (draft.settings?.h3_model_variant || "turbo_v2") !== h3ModelVariant;
-      const cleanEros = modelChanged && ["eros_beta5", "eros_beta7"].includes(h3ModelVariant);
+      const cleanEros = modelChanged && ["eros_beta5", "eros_beta7", "eros_v1"].includes(h3ModelVariant);
       applySettings(cleanEros ? { ...workerSettingDefaults, h3_model_variant: h3ModelVariant }
         : modelChanged ? { ...draft.settings, ...h3SamplingDefaults, h3_model_variant: h3ModelVariant,
           ...(lokken ? {match_source_resolution: false, h3_save_base_video: false, h3_refine_sampler: null} : {}),
@@ -1242,7 +1262,7 @@
       form.elements.match_source_aspect.checked = true;
     }
     if (["match_source_aspect", "match_source_resolution", "h3_image_mode", "h3_refine_steps", "h3_refine_cfg", "h3_refine_denoise"].includes(event.target.name)
-      || (lokken && ["width", "height", "lokken_base_megapixels", "lokken_target_megapixels", "lokken_rtx_scale"].includes(event.target.name))) syncAspectControls();
+      || ((lokken || erosV1) && ["width", "height", "lokken_base_megapixels", "lokken_target_megapixels", "lokken_rtx_scale", "v1_mode"].includes(event.target.name))) syncAspectControls();
     if (["frame_count", "fps", "loop", "loop_count", "face_fidelity"].includes(event.target.name)) updateDuration();
     if (event.target.name === "positive_prompt") syncLoraPromptPreview();
     scheduleDraftSave();

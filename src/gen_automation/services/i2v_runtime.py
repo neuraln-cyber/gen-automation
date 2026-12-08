@@ -1143,6 +1143,10 @@ def _worker_settings_snapshot(settings: Mapping[str, object]) -> dict[str, objec
     from gen_automation.i2v_worker.h3_sampling import H3_EXPERT_DEFAULTS
 
     snapshot = dict(settings)
+    if snapshot.get("h3_model_variant") == "eros_v1":
+        # v1 defaults differ from the historical wire defaults: preserve explicit
+        # overrides such as simple second-pass scheduler or reference aspect off.
+        return snapshot
     if snapshot.get("h3_lokken") is None:
         snapshot.pop("h3_lokken", None)
     if snapshot.get("h3_model_variant") in (None, "turbo_v2"):

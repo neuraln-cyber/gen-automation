@@ -257,6 +257,8 @@ def _worker_model_objects(settings: Settings) -> str:
         and settings.i2v_h3_model_variant == "eros_beta7_lokken"
     ):
         required_roles = (*required_roles, "h3_lokken_upscaler")
+    if settings.i2v_profile == "minimax_h3" and settings.i2v_h3_model_variant == "eros_v1":
+        required_roles = (*required_roles, "h3_v1_upscaler")
     # Raw private manifests may retain obsolete roles during a coordinated
     # migration. Only selected required roles cross the worker boundary.
     install_directories: dict[str, str] = {
@@ -265,6 +267,7 @@ def _worker_model_objects(settings: Settings) -> str:
         "audio_vae": "models/vae",
         "h3_latent_upscaler": "models/latent_upscale_models",
         "h3_lokken_upscaler": "models/latent_upscale_models",
+        "h3_v1_upscaler": "models/latent_upscale_models",
         "diffusion_model_high": "models/diffusion_models",
         "diffusion_model_low": "models/diffusion_models",
         "text_encoder": "models/text_encoders",

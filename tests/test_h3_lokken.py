@@ -243,7 +243,7 @@ Object.entries(defaults).forEach(([k,v])=>elements['lokken_'+k]={value:String(v)
 Object.entries(elements).forEach(([k,v])=>v.name=k);
 const summary={},state={selected:{sourceWidth:810,sourceHeight:1440},
  loraSelections:new Map(),loraCatalog:[]};
-const ctx=vm.createContext({lokken:true,isH3:true,erosBeta7:true,
+const ctx=vm.createContext({lokken:true,isH3:true,erosBeta7:true,erosV1:false,
  h3ModelVariant:'eros_beta7_lokken',h3AdvancedSamplingEnabled:true,
  lokkenDefaults:defaults,workerSettingDefaults:{profile:'minimax_h3',
  h3_image_mode:'first_frame',h3_attention_backend:'comfy_kitchen'},

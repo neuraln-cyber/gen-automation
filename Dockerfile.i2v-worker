@@ -329,6 +329,7 @@ COPY scripts/verify_h3_native_workflow.py /opt/i2v/bin/verify_h3_native_workflow
 COPY scripts/verify_h3_eros_workflow.py /opt/i2v/bin/verify_h3_eros_workflow.py
 COPY scripts/verify_h3_contrast.py /opt/i2v/bin/verify_h3_contrast.py
 COPY scripts/verify_h3_lokken_workflow.py /opt/i2v/bin/verify_h3_lokken_workflow.py
+COPY scripts/verify_eros_v1.py /opt/i2v/bin/verify_eros_v1.py
 COPY --chmod=0555 scripts/i2v-runpod-entrypoint.sh /opt/i2v/bin/i2v-runpod-entrypoint
 COPY workflows/dasiwa-wan22-i2v-v1.api.json ./workflows/dasiwa-wan22-i2v-v1.api.json
 COPY workflows/minimax-h3-native-i2v.api.json ./workflows/minimax-h3-native-i2v.api.json

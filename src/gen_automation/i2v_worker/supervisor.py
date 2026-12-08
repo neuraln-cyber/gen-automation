@@ -288,7 +288,7 @@ def _verify_gpu_runtime(settings: I2VWorkerSettings) -> None:
         if vram_bytes < settings.minimum_gpu_vram_bytes:
             reason = "insufficient_vram"
             raise ValueError
-        if settings.h3_model_variant in {"eros_beta7", "eros_beta7_lokken"}:
+        if settings.h3_model_variant in {"eros_beta7", "eros_beta7_lokken", "eros_v1"}:
             check = "vsa_kernel"
             reason = "vsa_kernel_unavailable"
             import comfy_kitchen  # type: ignore[import-not-found]
@@ -353,7 +353,9 @@ def _comfy_command(settings: I2VWorkerSettings) -> tuple[str, ...]:
         "--disable-all-custom-nodes",
         "--whitelist-custom-nodes",
         *(
-            H3_LOKKEN_CUSTOM_NODES
+            ("GenAutomationH3V1Upscale",)
+            if settings.h3_model_variant == "eros_v1"
+            else H3_LOKKEN_CUSTOM_NODES
             if settings.h3_model_variant == "eros_beta7_lokken"
             else H3_CUSTOM_NODES
             if settings.profile == "minimax_h3"

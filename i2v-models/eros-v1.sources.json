@@ -1,0 +1,23 @@
+{
+  "schema": "gen-automation/i2v-model-sources/v1",
+  "sources": [
+    {
+      "name": "Eros v1.0 Ref2VA orthfix Turbo INT8",
+      "role": "diffusion_model",
+      "url": "https://huggingface.co/TenStrip/10Eros-Max/resolve/e2411fbe43e7a4629e271aba9aad68fe3a5c0137/10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors",
+      "expected_bytes": 20197375632,
+      "sha256": "267331410282a5dab628632d62db1fbac4e96f4e3f8d488099cf33a58bb8e1d2",
+      "target_filename": "10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors",
+      "optional": false
+    },
+    {
+      "name": "LBH 2D spatial upscaler FP16",
+      "role": "h3_v1_upscaler",
+      "url": "https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/resolve/85a0187096046badc0a71ab6bd6be182ab06c0f4/minimax_h3_latent_upscaler_2d_conv_v1/minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors",
+      "expected_bytes": 364308928,
+      "sha256": "6e0f35692784ba2376704a48a90fb07f90aef76ef21200d5525d6627a54fe909",
+      "target_filename": "minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors",
+      "optional": false
+    }
+  ]
+}

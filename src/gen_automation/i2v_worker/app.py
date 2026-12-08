@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
+from gen_automation.i2v_worker import eros_v1
 from gen_automation.i2v_worker.artifacts import ModelBootstrapError
 from gen_automation.i2v_worker.comfy import ComfyError, ComfyLoraError, ComfyUnhealthyError
 from gen_automation.i2v_worker.face_stabilizer import (
@@ -317,7 +318,7 @@ async def _run_job(
                 {"reference_image": True}
                 if generation_settings.profile == "minimax_h3"
                 and generation_settings.h3_model_variant
-                in {"eros_beta5", "eros_beta7", "eros_beta7_lokken"}
+                in {"eros_beta5", "eros_beta7", "eros_beta7_lokken", "eros_v1"}
                 else {}
             ),
             **(
@@ -328,7 +329,7 @@ async def _run_job(
         )
         if (
             generation_settings.h3_image_mode == "first_frame"
-            and generation_settings.h3_model_variant != "eros_beta7_lokken"
+            and generation_settings.h3_model_variant not in {"eros_beta7_lokken", "eros_v1"}
         ):
             guide_width, guide_height = generation_settings.width, generation_settings.height
             if generation_settings.match_source_resolution:
@@ -359,7 +360,7 @@ async def _run_job(
             guide_filename=(
                 guide_name
                 if generation_settings.h3_image_mode == "first_frame"
-                and generation_settings.h3_model_variant != "eros_beta7_lokken"
+                and generation_settings.h3_model_variant not in {"eros_beta7_lokken", "eros_v1"}
                 else None
             ),
             positive_prompt=job.positive_prompt,
@@ -473,6 +474,7 @@ async def _run_job(
                         "eros_beta5": "minimax-h3-eros-ref2va",
                         "eros_beta7": "minimax-h3-eros-beta7-ref2va-vsa",
                         "eros_beta7_lokken": "lokken-simple-v5-hq-20261101",
+                        "eros_v1": eros_v1.RECIPE,
                     }.get(generation_settings.h3_model_variant or "", "dasiwa-minimax-h3-i2v-v1")
                 )
                 if settings.profile == "minimax_h3"
@@ -511,6 +513,9 @@ async def _run_job(
                 output_metadata["h3_sparse_attention_recipe"] = "vsa_10_percent_start_zero"
         if base_result is not None:
             output_metadata["h3_base_video"] = base_result.model_dump(mode="json")
+        if generation_settings.h3_v1 is not None:
+            output_metadata["h3_v1"] = generation_settings.h3_v1.model_dump(mode="json")
+            output_metadata["geometry"] = asdict(eros_v1.geometry(generation_settings))
         if generation_settings.h3_lokken is not None:
             output_metadata["h3_lokken"] = {
                 "recipe": LOKKEN_RECIPE,

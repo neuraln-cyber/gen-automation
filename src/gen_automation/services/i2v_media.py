@@ -30,6 +30,7 @@ from gen_automation.domain.i2v import (
     I2VOutputSnapshot,
 )
 from gen_automation.domain.ids import uuid7
+from gen_automation.i2v_worker import eros_v1
 from gen_automation.i2v_worker.h3_lokken import LOKKEN_RECIPE, lokken_geometry
 from gen_automation.i2v_worker.h3_upscale import h3_base_canvas
 from gen_automation.i2v_worker.media import MediaError, resolve_generation_settings
@@ -236,19 +237,22 @@ class I2VSignedGrantBuilder:
         output: I2VOutputRegistration,
     ) -> None:
         expected_key = f"{self.output_prefix}/{job.job_id}/{attempt.attempt_id}.mp4"
-        if job.settings_snapshot.get("h3_model_variant") == "eros_beta7_lokken":
+        if job.settings_snapshot.get("h3_model_variant") in ("eros_beta7_lokken", "eros_v1"):
+            v1 = job.settings_snapshot["h3_model_variant"] == "eros_v1"
             try:
                 recipe_settings = resolve_generation_settings(
                     GenerationSettings.model_validate(job.settings_snapshot),
                     source_width=int(job.input_snapshot["width"]),
                     source_height=int(job.input_snapshot["height"]),
                 )
-                geometry = lokken_geometry(recipe_settings)
+                geometry = (
+                    eros_v1.geometry(recipe_settings) if v1 else lokken_geometry(recipe_settings)
+                )
                 if (
                     (output.width, output.height) != (geometry.output_width, geometry.output_height)
                     or output.frame_count != recipe_settings.frame_count
                     or output.fps != recipe_settings.fps
-                    or output.metadata.get("workflow") != LOKKEN_RECIPE
+                    or output.metadata.get("workflow") != (eros_v1.RECIPE if v1 else LOKKEN_RECIPE)
                 ):
                     raise ValueError
             except (ValueError, KeyError, TypeError, MediaError):

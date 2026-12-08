@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from gen_automation.i2v_worker import eros_v1
 from gen_automation.i2v_worker.h3_lokken import (
     LOKKEN_UPSCALER_FILENAME,
     LOKKEN_UPSCALER_ROLE,
@@ -140,6 +141,7 @@ def render_workflow(
         "eros_beta5",
         "eros_beta7",
         LOKKEN_VARIANT,
+        eros_v1.VARIANT,
     }
     if settings.profile == "minimax_h3":
         expected_conditioning = {
@@ -147,6 +149,7 @@ def render_workflow(
             "eros_beta5": "MiniMaxH3ReferenceToVideo",
             "eros_beta7": "MiniMaxH3ReferenceToVideo",
             LOKKEN_VARIANT: "MiniMaxH3ReferenceToVideo",
+            eros_v1.VARIANT: "MiniMaxH3ReferenceToVideo",
         }.get(settings.h3_model_variant or "turbo_v2", "MiniMaxH3DirectorGuide")
         if template.get("6", {}).get("class_type") != expected_conditioning:
             raise WorkflowError("H3 workflow does not match the checkpoint variant")
@@ -209,6 +212,12 @@ def render_workflow(
             if native_h3
             else _inject_h3_loras(rendered, settings)
         )
+        if settings.h3_model_variant == eros_v1.VARIANT:
+            if (model_paths or {}).get(eros_v1.UPSCALE_ROLE) != eros_v1.UPSCALER[2] or (
+                model_paths or {}
+            ).get("diffusion_model") != eros_v1.CHECKPOINT[2]:
+                raise WorkflowError("Eros v1 requires the exact Ref2VA checkpoint and 2D upscaler")
+            return eros_v1.build(rendered, settings), seed, frame_prefix
         if settings.h3_model_variant == LOKKEN_VARIANT:
             if (model_paths or {}).get(LOKKEN_UPSCALER_ROLE) != LOKKEN_UPSCALER_FILENAME:
                 raise WorkflowError("Lokken workflow requires the exact FP16 upscaler")
