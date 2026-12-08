@@ -3,6 +3,7 @@
 import ctypes
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,12 @@ from pathlib import Path
 
 def verify() -> None:
     previous = os.environ.get("LD_LIBRARY_PATH")
+    # Load TLS before either media binding, just as a long-lived API worker does.
+    context = ssl.create_default_context()
+    assert ssl.OPENSSL_VERSION.split()[:2] == ["OpenSSL", "3.6.5"]
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    assert ssl.get_default_verify_paths().cafile == "/etc/ssl/certs/ca-certificates.crt"
+    assert context.cert_store_stats()["x509_ca"] > 0
     if sys.argv[1:] == ["torch-first"]:
         import torch
 
@@ -32,6 +39,8 @@ def verify() -> None:
         if "/" in line and line.split()[-1].startswith("/")
     }
     libs = [p for p in mapped if p.name.startswith("libavutil.so.")]
+    for soname in ("libssl.so.3", "libcrypto.so.3"):
+        assert {p for p in mapped if p.name == soname} == {(prefix / "lib" / soname).resolve()}
     assert len(libs) == 1 and libs[0].is_relative_to(prefix)
     native = ctypes.CDLL(str(libs[0])).av_version_info
     native.restype = ctypes.c_char_p

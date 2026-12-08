@@ -186,6 +186,10 @@ RUN /opt/conda/bin/python /tmp/install-worker-security.py /tmp/requirements-work
 
 COPY requirements-i2v-worker.lock ./requirements-i2v-worker.lock
 COPY --from=verified-media /opt/worker-media /opt/worker-media
+# Use the same locked OpenSSL ABI for CPython, requests, PyAV and OpenCV.
+# Do not place the media libdir ahead of the provider's NVIDIA driver libraries.
+ENV LD_PRELOAD=/opt/worker-media/lib/libcrypto.so.3:/opt/worker-media/lib/libssl.so.3 \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 COPY media-runtime/bind.py media-runtime/native_loader.py media-runtime/verify.py /opt/worker-media-tools/
 
 RUN /opt/conda/bin/python -c "import sys; assert sys.version_info[:2] == (3, 11)" \

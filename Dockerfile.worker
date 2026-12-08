@@ -207,6 +207,11 @@ RUN python /tmp/install-worker-security.py /tmp/requirements-worker-security.loc
 
 COPY requirements.lock requirements-comfy.lock requirements-worker-base.txt ./
 COPY --from=verified-media /opt/worker-media /opt/worker-media
+# The Ubuntu worker may load its system libcrypto before OpenCV imports libs2n.
+# Select only the backwards-compatible OpenSSL ABI pair; never add the whole
+# media libdir to LD_LIBRARY_PATH (that would also replace the CUDA search path).
+ENV LD_PRELOAD=/opt/worker-media/lib/libcrypto.so.3:/opt/worker-media/lib/libssl.so.3 \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 COPY media-runtime/bind.py media-runtime/native_loader.py media-runtime/verify.py /opt/worker-media-tools/
 
 RUN python -c "import sys; assert sys.version_info[:2] == (3, 12)" \

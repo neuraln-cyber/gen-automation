@@ -35,6 +35,15 @@ def test_workers_ship_one_media_stack_with_pinned_python_abi(abi, dockerfile, pi
     assert "COPY --from=verified-media /opt/worker-media /opt/worker-media" in docker
     assert "tools/verify.py torch-first" in docker
     assert "/opt/worker-media/bin:" not in docker and "/opt/worker-media/lib:" not in docker
+    assert packages["openssl-3.6.5-h781a0a9_0.conda"] == (
+        "9c1533f1cf784f0e250919c0c9762d0b0e6bc727a79290ffb7cea1ceca1d038c"
+    )
+    assert [
+        line.split("=", 1)[1].split()[0]
+        for line in docker.splitlines()
+        if line.startswith("ENV LD_PRELOAD=")
+    ] == ["/opt/worker-media/lib/libcrypto.so.3:/opt/worker-media/lib/libssl.so.3"]
+    assert "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" in docker
 
 
 @pytest.mark.parametrize(
