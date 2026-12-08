@@ -1,10 +1,12 @@
-"""Pass only the compiled-in media TLS ABI to the restricted ComfyUI process."""
+"""Pass only the worker's fixed native media ABI to its restricted ComfyUI process."""
 
 from collections.abc import Mapping
 
 MEDIA_TLS_PRELOAD = "/opt/worker-media/lib/libcrypto.so.3:/opt/worker-media/lib/libssl.so.3"
 I2V_MEDIA_PRELOAD = (
-    MEDIA_TLS_PRELOAD + ":/opt/worker-media/lib/libgcc_s.so.1:/opt/worker-media/lib/libstdc++.so.6"
+    MEDIA_TLS_PRELOAD
+    + ":/opt/worker-media/lib/libgcc_s.so.1:/opt/worker-media/lib/libstdc++.so.6"
+    + ":/opt/worker-media/lib/libjpeg.so.8"
 )
 
 

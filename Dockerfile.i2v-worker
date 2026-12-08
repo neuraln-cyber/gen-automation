@@ -186,10 +186,11 @@ RUN /opt/conda/bin/python /tmp/install-worker-security.py /tmp/requirements-work
 
 COPY requirements-i2v-worker.lock ./requirements-i2v-worker.lock
 COPY --from=verified-media /opt/worker-media /opt/worker-media
-# This older CUDA base also lacks CXXABI_1.3.15 required by FFmpeg/OpenVINO.
-# Use the lock's GCC/C++ pair, as well as its OpenSSL pair, for the Python worker.
+# This older CUDA base also lacks CXXABI_1.3.15 required by FFmpeg/OpenVINO
+# and the 12-bit JPEG API used by libtiff when Comfy loads imaging before cv2.
+# Use those exact pinned ABI libraries, not the whole media prefix.
 # Do not place the media libdir ahead of the provider's NVIDIA driver libraries.
-ENV LD_PRELOAD=/opt/worker-media/lib/libcrypto.so.3:/opt/worker-media/lib/libssl.so.3:/opt/worker-media/lib/libgcc_s.so.1:/opt/worker-media/lib/libstdc++.so.6 \
+ENV LD_PRELOAD=/opt/worker-media/lib/libcrypto.so.3:/opt/worker-media/lib/libssl.so.3:/opt/worker-media/lib/libgcc_s.so.1:/opt/worker-media/lib/libstdc++.so.6:/opt/worker-media/lib/libjpeg.so.8 \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 COPY media-runtime/bind.py media-runtime/native_loader.py media-runtime/verify.py /opt/worker-media-tools/
 

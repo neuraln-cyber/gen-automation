@@ -42,6 +42,10 @@ def test_workers_ship_one_media_stack_with_pinned_python_abi(abi, dockerfile, pi
     if abi == 311:
         expected_preload += (
             ":/opt/worker-media/lib/libgcc_s.so.1:/opt/worker-media/lib/libstdc++.so.6"
+            ":/opt/worker-media/lib/libjpeg.so.8"
+        )
+        assert packages["libjpeg-turbo-3.2.1-h7cc23a3_0.conda"] == (
+            "2f7d092a3212884825c43814575225fde8a9190611bc0e38c55e0dae45e329ac"
         )
         assert packages["libstdcxx-16.2.0-h934c35e_7.conda"] == (
             "fa7018298629fc429971fffd6ecba3d27a7b02e4e890d6a93ea01ffebe8cb745"
@@ -73,7 +77,7 @@ def test_explicit_lock_rejects_bad_origin_hash_or_duplicate(tmp_path, line):
 @pytest.mark.parametrize(
     "value", [None, "bad.so", "/other/bad.so", "pinned", "video", "pinned-plus-bad"]
 )
-def test_comfy_children_can_inherit_only_exact_verified_tls_pair(monkeypatch, value):
+def test_comfy_children_can_inherit_only_exact_verified_native_abi(monkeypatch, value):
     from gen_automation.domain.worker_media import I2V_MEDIA_PRELOAD, MEDIA_TLS_PRELOAD
     from gen_automation.gpu_worker.main import build_comfy_environment
     from gen_automation.i2v_worker.supervisor import _child_environment, _queue_environment
