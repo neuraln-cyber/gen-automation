@@ -1,3 +1,6 @@
+import json
+import shutil
+import subprocess
 from pathlib import Path
 from uuid import UUID
 
@@ -139,3 +142,52 @@ def test_no_alternate_models(role):
 def test_invalid_settings(override):
     with pytest.raises(ValidationError):
         setting(**override)
+
+
+def test_v1_dashboard_roundtrips_preview_full_and_source_aspect():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required for dashboard behavior")
+    script = r"""
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const src=fs.readFileSync('src/gen_automation/static/i2v.js','utf8');
+const v1Defaults={mode:'full',attention:'sla',base_megapixels:.3,target_megapixels:1};
+const fields={width:768,height:1344,match_source_aspect:true,match_source_resolution:false,
+ v1_mode:'full',v1_attention:'sla',lokken_base_megapixels:.3,lokken_target_megapixels:1,
+ h3_refine_steps:3,h3_refine_scheduler:'linear_quadratic',h3_refine_denoise:.3};
+const elements=Object.fromEntries(Object.entries(fields).map(([name,value])=>[
+ name,typeof value==='boolean'?{name,type:'checkbox',checked:value}:{name,value:String(value)}]));
+const state={selected:{sourceWidth:810,sourceHeight:1440},loraSelections:new Map(),loraCatalog:[]};
+const summary={},ctx=vm.createContext({erosV1:true,lokken:false,isH3:true,h3ModelVariant:'eros_v1',
+ h3AdvancedSamplingEnabled:true,v1Defaults,state,form:{elements},q:()=>summary,CSS:{escape:v=>v},
+ workerSettingDefaults:{profile:'minimax_h3',h3_model_variant:'eros_v1'},
+ advanced:{querySelectorAll:()=>Object.values(elements),
+ querySelector:s=>elements[s.match(/name="([^"]+)"/)?.[1]]},root:{querySelector:()=>null},
+ loraList:{querySelectorAll:()=>[]},loraWriteBlocked:()=>false,setLoraSelections:()=>{},updateDuration:()=>{}});
+const section=src.slice(src.indexOf('  function collectSettings('),
+ src.indexOf('  function setLoraSelections('));
+vm.runInContext(section,ctx);
+vm.runInContext("applySettings({h3_v1:{mode:'preview',attention:'vsa',base_megapixels:.4}})",ctx);
+assert(elements.h3_refine_steps.disabled);assert.match(summary.textContent,/no second pass/);
+const preview=JSON.parse(JSON.stringify(vm.runInContext('collectSettings()',ctx)));
+assert.equal(preview.h3_v1.mode,'preview');assert.equal(preview.h3_v1.attention,'vsa');
+assert.equal(preview.h3_v1.base_megapixels,.4);assert(!('h3_lokken' in preview));
+elements.v1_mode.value='full';elements.v1_attention.value='dense';elements.lokken_target_megapixels.value='1.3';
+vm.runInContext('syncAspectControls()',ctx);assert.equal(elements.h3_refine_scheduler.disabled,false);
+const full=JSON.parse(JSON.stringify(vm.runInContext('collectSettings()',ctx)));
+assert.equal(full.width,810);assert.equal(full.height,1440);assert(!('v1_mode' in full));
+console.log(JSON.stringify({full,summary:summary.textContent}));
+"""
+    out = subprocess.run(  # noqa: S603 - fixed in-repo JS, no user arguments
+        [node, "-e", script],
+        cwd=Path(__file__).resolve().parents[1],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    result = json.loads(out.stdout)
+    full = GenerationSettings.model_validate(result["full"])
+    size = eros_v1.geometry(full)
+    assert full.h3_v1.mode == "full" and full.h3_v1.attention == "dense"
+    assert f"refined output {size.output_width} \u00d7 {size.output_height}" in result["summary"]

@@ -95,7 +95,7 @@ const elements = {
 const summary = {};
 const state = {selected: {sourceWidth: 1144, sourceHeight: 1480}};
 const context = vm.createContext({
-  form: {elements}, isH3: true, lokken: false,
+  form: {elements}, isH3: true, lokken: false, erosV1: false,
   sourceResolutionEnabled: true, state, q: () => summary,
 });
 vm.runInContext(source.slice(source.indexOf("  function sourceNativeDimensions("),

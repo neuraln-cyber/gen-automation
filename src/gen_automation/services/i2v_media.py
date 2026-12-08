@@ -257,7 +257,7 @@ class I2VSignedGrantBuilder:
                     raise ValueError
             except (ValueError, KeyError, TypeError, MediaError):
                 raise I2VMediaConflictError(
-                    "Lokken output does not match the frozen recipe"
+                    f"{'Eros v1' if v1 else 'Lokken'} output does not match the frozen recipe"
                 ) from None
         raw_base = output.metadata.get("h3_base_video")
         if bool(job.settings_snapshot.get("h3_save_base_video")) != (raw_base is not None):

@@ -91,7 +91,7 @@ class ComfyClient:
             timeout=httpx2.Timeout(request_timeout_seconds, connect=5),
             limits=httpx2.Limits(max_connections=2, max_keepalive_connections=2),
         )
-        if source_resolution_enabled and h3_model_variant != "eros_beta7_lokken":
+        if source_resolution_enabled and h3_model_variant not in {"eros_beta7_lokken", "eros_v1"}:
             self.required_nodes += tuple(
                 (name, f"/object_info/{name}")
                 for name in (
@@ -175,7 +175,13 @@ class ComfyClient:
                 raise ComfyError("Requested Eros Comfy Kitchen attention is unavailable")
         if "v1-sparse" in workflow:
             response = await self._request("GET", "/object_info/BlockSparseAttention")
-            if not _vsa_available(response.json(), workflow["v1-sparse"]["inputs"]["selection"]):
+            try:
+                available = _vsa_available(
+                    response.json(), workflow["v1-sparse"]["inputs"]["selection"]
+                )
+            except ValueError:
+                available = False
+            if not available:
                 raise ComfyError("Requested Eros v1 sparse attention is unavailable")
         if "h3-eros-beta7-vsa" in workflow or "lokken-vsa" in workflow:
             response = await self._request("GET", "/object_info/BlockSparseAttention")
@@ -300,7 +306,7 @@ def _kitchen_available(payload: object) -> bool:
 
 
 def _vsa_available(payload: object, choice: str = "vsa") -> bool:
-    """Require the native sparse node's VSA option before posting a Beta 7 graph."""
+    """Require the selected sparse mode in the actual native node schema."""
     if not isinstance(payload, dict) or set(payload) != {"BlockSparseAttention"}:
         return False
     try:
