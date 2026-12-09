@@ -30,8 +30,8 @@ COPY requirements.lock ./
 
 # Pin an official MEGA Linux repository URL and its independently recorded
 # SHA-256. The credential-bearing profile is mounted only at runtime.
-ARG MEGACMD_DEB_URL=https://mega.nz/linux/repo/Debian_13/amd64/megacmd_2.7.0-1.1_amd64.deb
-ARG MEGACMD_DEB_SHA256=d8c3c77d0417cba498fa6d4b3804fb657721afed072d6472c10e6b0b1b02dab9
+ARG MEGACMD_DEB_URL=https://mega.nz/linux/repo/Debian_13/amd64/megacmd_2.7.1-1.1_amd64.deb
+ARG MEGACMD_DEB_SHA256=c5eac2e35031701bee220d0d95e9be87cef15d86fd525e0fadb668e11e3162bc
 RUN test -n "${MEGACMD_DEB_URL}" \
     && test -n "${MEGACMD_DEB_SHA256}" \
     && case "${MEGACMD_DEB_URL}" in \
@@ -50,7 +50,7 @@ RUN test -n "${MEGACMD_DEB_URL}" \
         "${MEGACMD_DEB_URL}" \
     && echo "${MEGACMD_DEB_SHA256}  /tmp/megacmd.deb" | sha256sum -c - \
     && test "$(dpkg-deb --field /tmp/megacmd.deb Package)" = "megacmd" \
-    && test "$(dpkg-deb --field /tmp/megacmd.deb Version)" = "2.7.0-1.1" \
+    && test "$(dpkg-deb --field /tmp/megacmd.deb Version)" = "2.7.1-1.1" \
     && test "$(dpkg-deb --field /tmp/megacmd.deb Architecture)" = "amd64" \
     && apt-get install --yes --no-install-recommends /tmp/megacmd.deb \
     && rm -f /etc/apt/sources.list.d/megaio.sources \

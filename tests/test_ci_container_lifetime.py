@@ -76,3 +76,17 @@ def test_lifetime_change_retains_four_jobs_and_all_six_scan_gates() -> None:
         assert "severity-cutoff: critical" in scan
         assert "only-fixed: true" in scan
         assert "continue-on-error" not in scan
+
+
+def test_video_export_seeds_only_the_final_digest_and_checks_layer_identity() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    dockerfile = (ROOT / "Dockerfile.i2v-worker").read_text(encoding="utf-8")
+    (base,) = re.findall(r"^FROM (\S+)$", dockerfile, re.M)
+    assert re.fullmatch(r"pytorch/pytorch:[\w.-]+@sha256:[a-f0-9]{64}", base)
+    seed = workflow.index('docker pull --platform=linux/amd64 "$base"')
+    build = workflow.index("--tag gen-automation-i2v-worker:test")
+    identity = workflow.index("built[:len(base)] != base")
+    smoke = workflow.index("Smoke-test DaSiWa I2V worker Python runtime")
+    inventory = workflow.index("Generate DaSiWa I2V worker image SBOM")
+    release = workflow.index('docker image rm "$I2V_BASE"')
+    assert seed < build < identity < smoke < inventory < release

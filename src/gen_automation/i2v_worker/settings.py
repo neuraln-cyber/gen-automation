@@ -9,6 +9,7 @@ from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gen_automation.domain.private_delivery import PrivateDeliveryRoute
+from gen_automation.i2v_worker import eros_v1
 from gen_automation.i2v_worker.h3_lokken import LOKKEN_SHA256, LOKKEN_UPSCALER_ROLE
 from gen_automation.i2v_worker.h3_upscale import H3_UPSCALER_ROLE
 from gen_automation.i2v_worker.h3_variants import (
@@ -22,6 +23,7 @@ from gen_automation.i2v_worker.h3_variants import (
     h3_eros_models_match,
     h3_lokken_models_match,
     h3_native_models_match,
+    h3_v1_models_match,
 )
 from gen_automation.i2v_worker.lora_catalog import REQUIRED_LORA_ROLES
 from gen_automation.i2v_worker.manifest_contract import required_i2v_model_roles
@@ -140,6 +142,8 @@ class I2VWorkerSettings(BaseSettings):
             required.add(H3_UPSCALER_ROLE)
         if self.profile == "minimax_h3" and self.h3_model_variant == "eros_beta7_lokken":
             required.add(LOKKEN_UPSCALER_ROLE)
+        if self.profile == "minimax_h3" and self.h3_model_variant == eros_v1.VARIANT:
+            required.add(eros_v1.UPSCALE_ROLE)
         if roles != required or len(roles) != len(objects):
             raise ValueError("model manifest roles are incomplete or duplicated")
         if self.profile == "minimax_h3" and self.h3_model_variant in {
@@ -147,6 +151,7 @@ class I2VWorkerSettings(BaseSettings):
             "eros_beta5",
             "eros_beta7",
             "eros_beta7_lokken",
+            "eros_v1",
         }:
             identities: dict[str, dict[str, object]] = {
                 item.role: {
@@ -156,6 +161,8 @@ class I2VWorkerSettings(BaseSettings):
                 }
                 for item in objects
             }
+            if self.h3_model_variant == eros_v1.VARIANT and not h3_v1_models_match(identities):
+                raise ValueError("Eros v1 model identity mismatch")
             if self.h3_model_variant == "eros_beta5" and not h3_eros_models_match(identities):
                 raise ValueError("Eros H3 requires the exact reviewed model set")
             if self.h3_model_variant == "eros_beta7" and not h3_eros_beta7_models_match(identities):
@@ -171,6 +178,11 @@ class I2VWorkerSettings(BaseSettings):
     @property
     def h3_model_variant(self) -> H3Variant:
         """Derive identity from immutable model bytes, never from a request/default."""
+        if any(
+            item.role == "diffusion_model" and item.sha256 == eros_v1.CHECKPOINT[0]
+            for item in self.model_objects
+        ):
+            return "eros_v1"
         if any(
             item.role == "diffusion_model" and item.sha256 == LOKKEN_SHA256
             for item in self.model_objects
@@ -206,7 +218,12 @@ class I2VWorkerSettings(BaseSettings):
     @property
     def effective_workflow_template(self) -> Path:
         if self.profile == "minimax_h3":
-            if self.h3_model_variant in {"eros_beta5", "eros_beta7", "eros_beta7_lokken"}:
+            if self.h3_model_variant in {
+                "eros_beta5",
+                "eros_beta7",
+                "eros_beta7_lokken",
+                "eros_v1",
+            }:
                 return self.workflow_template.parent / "minimax-h3-eros-ref2va.api.json"
             if self.h3_model_variant == "fl2va_int8":
                 return self.workflow_template.parent / "minimax-h3-native-i2v.api.json"

@@ -91,7 +91,7 @@ class ComfyClient:
             timeout=httpx2.Timeout(request_timeout_seconds, connect=5),
             limits=httpx2.Limits(max_connections=2, max_keepalive_connections=2),
         )
-        if source_resolution_enabled and h3_model_variant != "eros_beta7_lokken":
+        if source_resolution_enabled and h3_model_variant not in {"eros_beta7_lokken", "eros_v1"}:
             self.required_nodes += tuple(
                 (name, f"/object_info/{name}")
                 for name in (
@@ -101,7 +101,22 @@ class ComfyClient:
                     "MMH3SpatialSplitParams",
                 )
             )
-        if h3_model_variant in {"eros_beta7", "eros_beta7_lokken"}:
+        if h3_model_variant == "eros_v1":
+            self.required_nodes = tuple(
+                binding
+                for binding in self.required_nodes
+                if binding[0] not in {"ManagedH3DiagnosticDecode", "MiniMaxH3LatentContrast"}
+            )
+            self.required_nodes += tuple(
+                (name, f"/object_info/{name}")
+                for name in (
+                    "ImageScale",
+                    "LTXVSeparateAVLatent",
+                    "LTXVConcatAVLatent",
+                    "MinimaxH3LatentUpscalerNode2D",
+                )
+            )
+        if h3_model_variant in {"eros_beta7", "eros_beta7_lokken", "eros_v1"}:
             self.required_nodes += (("BlockSparseAttention", "/object_info/BlockSparseAttention"),)
         if h3_model_variant == "eros_beta7_lokken":
             self.required_nodes = tuple(
@@ -158,6 +173,16 @@ class ComfyClient:
                 available = False
             if not available:
                 raise ComfyError("Requested Eros Comfy Kitchen attention is unavailable")
+        if "v1-sparse" in workflow:
+            response = await self._request("GET", "/object_info/BlockSparseAttention")
+            try:
+                available = _vsa_available(
+                    response.json(), workflow["v1-sparse"]["inputs"]["selection"]
+                )
+            except ValueError:
+                available = False
+            if not available:
+                raise ComfyError("Requested Eros v1 sparse attention is unavailable")
         if "h3-eros-beta7-vsa" in workflow or "lokken-vsa" in workflow:
             response = await self._request("GET", "/object_info/BlockSparseAttention")
             try:
@@ -280,8 +305,8 @@ def _kitchen_available(payload: object) -> bool:
     )
 
 
-def _vsa_available(payload: object) -> bool:
-    """Require the native sparse node's VSA option before posting a Beta 7 graph."""
+def _vsa_available(payload: object, choice: str = "vsa") -> bool:
+    """Require the selected sparse mode in the actual native node schema."""
     if not isinstance(payload, dict) or set(payload) != {"BlockSparseAttention"}:
         return False
     try:
@@ -299,7 +324,7 @@ def _vsa_available(payload: object) -> bool:
     return (
         selection[0] == "COMFY_DYNAMICCOMBO_V3"
         and isinstance(choices, list)
-        and any(isinstance(option, dict) and option.get("key") == "vsa" for option in choices)
+        and any(isinstance(option, dict) and option.get("key") == choice for option in choices)
     )
 
 

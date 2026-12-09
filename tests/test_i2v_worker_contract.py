@@ -26,7 +26,7 @@ from gen_automation.i2v_worker.workflow import (
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = ROOT / "Dockerfile.i2v-worker"
 LOCK = ROOT / "requirements-i2v-worker.lock"
-FACE_LOCK = ROOT / "requirements-i2v-face.lock"
+FACE_LOCK = ROOT / "media-runtime/linux-cp311.explicit"
 FACE_NOTICES = ROOT / "THIRD_PARTY_LICENSES.md"
 FACE_STABILIZER = ROOT / "src/gen_automation/i2v_worker/face_stabilizer.py"
 RUNPOD_HANDLER = ROOT / "src/gen_automation/i2v_worker/runpod_handler.py"
@@ -514,6 +514,8 @@ def test_image_is_model_free_pinned_and_non_root() -> None:
     )
 
     assert from_lines == [
+        "FROM python:3.12.16-slim@sha256:"
+        "8523d6abeb48ceae0b7240d30c5808fc26cb79c1a635bacdf19cf3baecfbec07 AS verified-media",
         "FROM golang:1.26.9-alpine@sha256:"
         "3082400e369fa24d5fc60bca20edab3f6d604e0c5a690ec66b295eff4dd87ade"
         " AS salad-queue-worker-builder",
@@ -571,7 +573,7 @@ def test_image_is_model_free_pinned_and_non_root() -> None:
         "9a6a8c1384b7a57fab8ce9988f814271ff88bac52a9dd871490a28b61dff7692",
         "23bbc708146bcbc1c910f00fe152adbc70d7658d875a0121eaf4ee61d978b2c4",
         "e71271376406a743c01528a0460637fcc06e72aeeea583f85007cc72dc8b7a4a",
-        "211e581f5a4670acbbe08fff36a35e9946039d2eea28b80394632d036d1be527",
+        "a72c1fac7078050d2fc7d269169a299faa5064dd7746c71732434c435240ded8",
     ):
         assert identity in dockerfile
     detector_import = "from anime_face_detector.detector import LandmarkDetector"
@@ -586,14 +588,14 @@ def test_image_is_model_free_pinned_and_non_root() -> None:
     assert "static-source-head-single-blink-v2" in dockerfile
     assert "COPY THIRD_PARTY_LICENSES.md /opt/i2v/licenses/THIRD_PARTY_LICENSES.md" in dockerfile
     face_lock = FACE_LOCK.read_text(encoding="utf-8")
-    assert "opencv-python-headless" in face_lock
-    assert "211e581f5a4670acbbe08fff36a35e9946039d2eea28b80394632d036d1be527" in face_lock
+    assert "py-opencv-5.1.0-headless_" in face_lock
+    assert "a72c1fac7078050d2fc7d269169a299faa5064dd7746c71732434c435240ded8" in face_lock
     notices = FACE_NOTICES.read_text(encoding="utf-8")
     for identity in (
         "7db835de7a3a052eb4d68d241ae9f2cf28a0b509",
         "23bbc708146bcbc1c910f00fe152adbc70d7658d875a0121eaf4ee61d978b2c4",
         "e71271376406a743c01528a0460637fcc06e72aeeea583f85007cc72dc8b7a4a",
-        "211e581f5a4670acbbe08fff36a35e9946039d2eea28b80394632d036d1be527",
+        "a72c1fac7078050d2fc7d269169a299faa5064dd7746c71732434c435240ded8",
     ):
         assert identity in notices
     assert "gen_automation.i2v_worker.runpod_handler" in entrypoint

@@ -73,6 +73,11 @@ async def main() -> None:
     from verify_h3_lokken_workflow import verify_lokken_workflow
 
     verify_lokken_workflow(nodes)
+    if not await nodes.load_custom_node("/opt/comfyui/custom_nodes/GenAutomationH3V1Upscale"):
+        raise RuntimeError("Pinned Eros v1 2D upscaler failed to import")
+    from verify_eros_v1 import verify_eros_v1
+
+    verify_eros_v1(nodes)
     print("Pinned H3 import/API check passed as runtime UID/GID 10002 (CPU, no weights).")
 
 

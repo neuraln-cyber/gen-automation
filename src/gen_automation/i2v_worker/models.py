@@ -16,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 
+from gen_automation.i2v_worker import eros_v1
 from gen_automation.i2v_worker.h3_lokken import (
     LOKKEN_UPSCALER_BYTES,
     LOKKEN_UPSCALER_FILENAME,
@@ -30,6 +31,7 @@ from gen_automation.i2v_worker.h3_upscale import (
     H3_UPSCALER_ROLE,
     H3_UPSCALER_SHA256,
 )
+from gen_automation.i2v_worker.h3_variants import H3Variant
 from gen_automation.i2v_worker.lora_catalog import (
     LORA_ARTIFACTS_BY_ROLE,
     LORA_CATALOG,
@@ -66,6 +68,7 @@ class ModelObject(_StrictModel):
         "audio_vae",
         "h3_latent_upscaler",
         "h3_lokken_upscaler",
+        "h3_v1_upscaler",
         "diffusion_model_high",
         "diffusion_model_low",
         "text_encoder",
@@ -96,6 +99,7 @@ class ModelObject(_StrictModel):
             "audio_vae": "models/vae/",
             "h3_latent_upscaler": "models/latent_upscale_models/",
             "h3_lokken_upscaler": "models/latent_upscale_models/",
+            "h3_v1_upscaler": "models/latent_upscale_models/",
             "diffusion_model_high": "models/diffusion_models/",
             "diffusion_model_low": "models/diffusion_models/",
             "text_encoder": "models/text_encoders/",
@@ -125,6 +129,16 @@ class ModelObject(_StrictModel):
         ):
             raise ValueError("model object path is invalid")
         reviewed = LORA_ARTIFACTS_BY_ROLE.get(self.role)
+        if self.role == eros_v1.UPSCALE_ROLE and (
+            self.sha256,
+            self.byte_size,
+            self.install_path,
+        ) != (
+            eros_v1.UPSCALER[0],
+            eros_v1.UPSCALER[1],
+            f"models/latent_upscale_models/{eros_v1.UPSCALER[2]}",
+        ):
+            raise ValueError("Invalid Eros v1 upscaler")
         if self.role == H3_UPSCALER_ROLE and (
             self.install_path != f"models/latent_upscale_models/{H3_UPSCALER_FILENAME}"
             or self.byte_size != H3_UPSCALER_BYTES
@@ -224,14 +238,17 @@ class LokkenSettings(_StrictModel):
     encoder_preset: Literal["medium", "slow", "slower", "veryslow"] = "medium"
 
 
+class ErosV1Settings(_StrictModel):
+    mode: Literal["full", "preview"] = "full"
+    attention: Literal["sla", "vsa", "dense"] = "sla"
+    base_megapixels: float = Field(default=0.3, ge=0.3, le=0.5, allow_inf_nan=False)
+    target_megapixels: float = Field(default=1.0, ge=1.0, le=1.5, allow_inf_nan=False)
+
+
 class GenerationSettings(_StrictModel):
     profile: Literal["wan22", "minimax_h3"] = "wan22"
-    h3_model_variant: (
-        Literal[
-            "turbo_v2", "hybrid_v2", "fl2va_int8", "eros_beta5", "eros_beta7", "eros_beta7_lokken"
-        ]
-        | None
-    ) = None
+    h3_model_variant: H3Variant | None = None
+    h3_v1: ErosV1Settings | None = None
     h3_lokken: LokkenSettings | None = None
     # Missing in historical snapshots means reference-only, never a silent migration.
     h3_image_mode: Literal["reference", "first_frame"] = "reference"
@@ -285,6 +302,8 @@ class GenerationSettings(_StrictModel):
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
         result: dict[str, Any] = handler(self)
+        if self.h3_v1 is None:
+            result.pop("h3_v1", None)
         if self.h3_lokken is None:
             result.pop("h3_lokken", None)
         return result
@@ -292,6 +311,31 @@ class GenerationSettings(_StrictModel):
     @model_validator(mode="before")
     @classmethod
     def normal_v2_defaults(cls, value: Any) -> Any:
+        if (
+            isinstance(value, dict)
+            and value.get("profile") == "minimax_h3"
+            and value.get("h3_model_variant") == eros_v1.VARIANT
+        ):
+            return {
+                "steps": 8,
+                "cfg": 1.0,
+                "sampler": "lcm",
+                "scheduler": "simple",
+                "video_shift": 12.0,
+                "audio_shift": 3.0,
+                "fps": 24,
+                "frame_count": 124,
+                "width": 768,
+                "height": 1344,
+                "match_source_aspect": True,
+                "h3_attention_backend": "comfy_kitchen",
+                "h3_image_mode": "first_frame",
+                "h3_refine_steps": 3,
+                "h3_refine_scheduler": "linear_quadratic",
+                "h3_refine_denoise": 0.3,
+                "h3_v1": {},
+                **value,
+            }
         if (
             isinstance(value, dict)
             and value.get("profile") == "minimax_h3"
@@ -375,6 +419,25 @@ class GenerationSettings(_StrictModel):
 
     @model_validator(mode="after")
     def validate_wan_shape(self) -> GenerationSettings:
+        if self.h3_model_variant == eros_v1.VARIANT:
+            if (
+                self.profile != "minimax_h3"
+                or self.h3_v1 is None
+                or self.match_source_resolution
+                or self.h3_save_base_video
+                or self.h3_image_mode != "first_frame"
+                or self.h3_attention_backend != "comfy_kitchen"
+                or self.cfg != 1
+                or self.h3_refine_cfg != 1
+                or self.h3_latent_contrast != 1
+                or self.h3_refine_sampler not in (None, self.sampler)
+            ):
+                raise ValueError(
+                    "Eros v1 requires single-image guidance, Kitchen, CFG1 and MP-based output"
+                )
+            eros_v1.geometry(self)
+        elif self.h3_v1 is not None:
+            raise ValueError("Eros v1 settings require Eros v1")
         if self.h3_model_variant == LOKKEN_VARIANT:
             if (
                 self.profile != "minimax_h3"
@@ -403,7 +466,8 @@ class GenerationSettings(_StrictModel):
             raise ValueError("latent contrast control requires Eros")
         if self.h3_image_mode != "reference" and (
             self.profile != "minimax_h3"
-            or self.h3_model_variant not in {"eros_beta5", "eros_beta7", LOKKEN_VARIANT}
+            or self.h3_model_variant
+            not in {"eros_beta5", "eros_beta7", LOKKEN_VARIANT, eros_v1.VARIANT}
         ):
             raise ValueError("first-frame reference guidance requires Eros")
         if self.profile == "minimax_h3":
@@ -420,6 +484,7 @@ class GenerationSettings(_StrictModel):
                 "eros_beta5",
                 "eros_beta7",
                 LOKKEN_VARIANT,
+                eros_v1.VARIANT,
             }:
                 raise ValueError("Eros attention selection requires Eros")
             if self.steps > 10000 or self.cfg > 100:
@@ -440,7 +505,7 @@ class GenerationSettings(_StrictModel):
                 raise ValueError("base-video diagnostics require H3 source-size delivery")
             if len({item.artifact_id for item in self.h3_loras}) != len(self.h3_loras):
                 raise ValueError("H3 LoRA selections must be unique")
-            lokken_aspect = self.h3_model_variant == LOKKEN_VARIANT
+            lokken_aspect = self.h3_model_variant in (LOKKEN_VARIANT, eros_v1.VARIANT)
             if lokken_aspect and max(self.width, self.height) > 32768:
                 raise ValueError("Lokken aspect dimensions must be at most 32768")
             if (

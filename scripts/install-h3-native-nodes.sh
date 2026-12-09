@@ -18,6 +18,7 @@ find "$target" -type f -exec chmod 0444 {} +
 # Lokken's simple-v5 companion graph. Saved workflow metadata predates the actual
 # node interfaces, so pin audited implementations rather than those stale labels.
 for binding in \
+    'GenAutomationH3V1Upscale|LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler|f34cadb19f10fee7e36091b690cac39b4eb40573' \
     'GenAutomationH3LokkenUpscale|LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler|40316cf008b2fd8663263270669eb4da23f89d2c' \
     'ComfyUI_Nvidia_VFX_Nodes|Comfy-Org/ComfyUI_Nvidia_VFX_Nodes|38d790ded00650681fa3645362efe28c8560cf40' \
     'ComfyUI-Lokken-VideoTools|LordLocksley/ComfyUI-Lokken-VideoTools|0f2eeb3c15e9bf04dff57aa915c8016ef92317ca'; do
@@ -34,6 +35,16 @@ for binding in \
     if [ "$directory" = GenAutomationH3LokkenUpscale ]; then
         mv "$target/__init__.py" "$target/UPSTREAM_INIT.py"
         cp /opt/i2v/bin/h3-lokken-upscale-entrypoint.py "$target/__init__.py"
+    fi
+    if [ "$directory" = GenAutomationH3V1Upscale ]; then
+        mv "$target/__init__.py" "$target/UPSTREAM_INIT.py"
+        # v1 takes a checksum-pinned SafeTensor only; disable the upstream pickle fallback.
+        file="$target/nodes/minimax_h3_latent_upscaler_2d.py"
+        grep -Fq "sd = torch.load(path, map_location='cpu', weights_only=False)" "$file"
+        sed -i "s/sd = torch.load(path, map_location='cpu', weights_only=False)/raise ValueError('only SafeTensors are supported')/" "$file"
+        # Import directly to avoid nodes/__init__.py registering unrelated nodes.
+        cp "$file" "$target/eros_v1_upscale.py"
+        printf '%s\n' 'from .eros_v1_upscale import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS' > "$target/__init__.py"
     fi
     # Complete original source/license/notice files stay in the image.
     # No custom-node installer, Manager, extra package index or runtime download.

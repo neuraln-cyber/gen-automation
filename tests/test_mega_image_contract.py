@@ -5,8 +5,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE_PATH = ROOT / "Dockerfile.mega"
 CI_PATH = ROOT / ".github" / "workflows" / "ci.yml"
 
-MEGACMD_VERSION = "2.7.0-1.1"
-MEGACMD_SHA256 = "d8c3c77d0417cba498fa6d4b3804fb657721afed072d6472c10e6b0b1b02dab9"
+MEGACMD_VERSION = "2.7.1-1.1"
+MEGACMD_SHA256 = "c5eac2e35031701bee220d0d95e9be87cef15d86fd525e0fadb668e11e3162bc"
 
 
 def test_mega_image_has_a_reproducible_default_package() -> None:

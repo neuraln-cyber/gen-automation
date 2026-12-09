@@ -1,5 +1,15 @@
 # syntax=docker/dockerfile:1.7.1@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
+FROM python:3.12.16-slim@sha256:8523d6abeb48ceae0b7240d30c5808fc26cb79c1a635bacdf19cf3baecfbec07 AS verified-media
+ADD --checksum=sha256:9a97976244929bbae28fb1fae504e74a3e7e6d1932870e3a03321f01b7fbd07b \
+    https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-0.tar.bz2 /tmp/mamba.tar.bz2
+COPY media-runtime/linux-cp311.explicit /tmp/media.explicit
+COPY media-runtime/build.py /tmp/verify-media-prefix.py
+ENV MAMBA_ROOT_PREFIX=/opt/media-build-cache
+RUN python -c "import tarfile; tarfile.open('/tmp/mamba.tar.bz2').extract('bin/micromamba','/tmp',filter='data')" \
+    && /tmp/bin/micromamba --no-rc create -y -p /opt/worker-media --file /tmp/media.explicit \
+    && python /tmp/verify-media-prefix.py /tmp/media.explicit
+
 FROM golang:1.26.9-alpine@sha256:3082400e369fa24d5fc60bca20edab3f6d604e0c5a690ec66b295eff4dd87ade AS salad-queue-worker-builder
 
 ENV SALAD_QUEUE_WORKER_COMMIT=73d7a3c80a73f26339194e024cb47c8501c67f75 \
@@ -175,6 +185,14 @@ RUN /opt/conda/bin/python /tmp/install-worker-security.py /tmp/requirements-work
     && rm -f /tmp/install-worker-security.py /tmp/requirements-worker-security.lock
 
 COPY requirements-i2v-worker.lock ./requirements-i2v-worker.lock
+COPY --from=verified-media /opt/worker-media /opt/worker-media
+# This older CUDA base also lacks CXXABI_1.3.15 required by FFmpeg/OpenVINO
+# and the 12-bit JPEG API used by libtiff when Comfy loads imaging before cv2.
+# Use those exact pinned ABI libraries, not the whole media prefix.
+# Do not place the media libdir ahead of the provider's NVIDIA driver libraries.
+ENV LD_PRELOAD=/opt/worker-media/lib/libcrypto.so.3:/opt/worker-media/lib/libssl.so.3:/opt/worker-media/lib/libgcc_s.so.1:/opt/worker-media/lib/libstdc++.so.6:/opt/worker-media/lib/libjpeg.so.8 \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+COPY media-runtime/bind.py media-runtime/native_loader.py media-runtime/verify.py /opt/worker-media-tools/
 
 RUN /opt/conda/bin/python -c "import sys; assert sys.version_info[:2] == (3, 11)" \
     && /opt/conda/bin/python -m venv \
@@ -187,6 +205,9 @@ RUN /opt/conda/bin/python -c "import sys; assert sys.version_info[:2] == (3, 11)
         --require-hashes \
         --no-deps \
         -r requirements-i2v-worker.lock \
+    && /opt/i2v-venv/bin/python /opt/worker-media-tools/bind.py \
+    && /opt/i2v-venv/bin/python /opt/worker-media-tools/verify.py \
+    && /opt/i2v-venv/bin/python /opt/worker-media-tools/verify.py torch-first \
     && /opt/i2v-venv/bin/python -c "import torch, torchaudio, torchvision; assert torch.__version__.split('+')[0] == '2.9.1'; assert torchvision.__version__.split('+')[0] == '0.24.1'; assert torchaudio.__version__.split('+')[0] == '2.9.1'; assert all('/opt/i2v-venv/' not in module.__file__ for module in (torch, torchaudio, torchvision))" \
     && grep -Fq 'class UNETLoader:' /opt/comfyui/nodes.py \
     && grep -Fq 'class LoraLoaderModelOnly' /opt/comfyui/nodes.py \
@@ -244,7 +265,7 @@ ARG ANIME_FACE_DETECTOR_REVISION=7db835de7a3a052eb4d68d241ae9f2cf28a0b509
 ARG ANIME_FACE_DETECTOR_WHEEL_SHA256=9a6a8c1384b7a57fab8ce9988f814271ff88bac52a9dd871490a28b61dff7692
 ARG ANIME_FACE_YOLO_SHA256=23bbc708146bcbc1c910f00fe152adbc70d7658d875a0121eaf4ee61d978b2c4
 ARG ANIME_FACE_HRNET_SHA256=e71271376406a743c01528a0460637fcc06e72aeeea583f85007cc72dc8b7a4a
-ARG OPENCV_HEADLESS_SHA256=211e581f5a4670acbbe08fff36a35e9946039d2eea28b80394632d036d1be527
+ARG OPENCV_HEADLESS_SHA256=a72c1fac7078050d2fc7d269169a299faa5064dd7746c71732434c435240ded8
 
 ADD --checksum=sha256:9a6a8c1384b7a57fab8ce9988f814271ff88bac52a9dd871490a28b61dff7692 \
     --chmod=0444 \
@@ -263,21 +284,16 @@ ADD --checksum=sha256:d041f98f4392370b9df7078023b9ebdaa18da812accbb866e1bcda9621
     https://raw.githubusercontent.com/hysts/anime-face-detector/7db835de7a3a052eb4d68d241ae9f2cf28a0b509/assets/input.jpg \
     /tmp/anime-face-detector-input.jpg
 
-COPY requirements-i2v-face.lock ./requirements-i2v-face.lock
 COPY THIRD_PARTY_LICENSES.md /opt/i2v/licenses/THIRD_PARTY_LICENSES.md
 COPY licenses/AGPL-3.0-only.txt /opt/i2v/licenses/AGPL-3.0-only.txt
 
-RUN /opt/i2v-venv/bin/python -m pip install \
-        --require-hashes \
-        --no-deps \
-        -r requirements-i2v-face.lock \
-    && mkdir --parents /opt/i2v/vendor \
+RUN mkdir --parents /opt/i2v/vendor \
     && /opt/i2v-venv/bin/python -m zipfile \
         -e /tmp/anime-face-detector.whl /opt/i2v/vendor \
     && /opt/i2v-venv/bin/python -m compileall \
         -q /opt/i2v/vendor/anime_face_detector \
     && /opt/i2v-venv/bin/python -c \
-        "from pathlib import Path; import cv2; import numpy as np; assert cv2.__version__=='4.14.0'; from PIL import Image; source=Image.open('/tmp/anime-face-detector-input.jpg'); source.crop((0,0,512,512)).save('/tmp/anime-face-detector-smoke.png'); from anime_face_detector.detector import LandmarkDetector; detector=LandmarkDetector('/opt/i2v/face-models/hrnetv2.safetensors',face_detector_name='yolov3',face_detector_checkpoint_path='/opt/i2v/face-models/yolov3.safetensors',device='cpu',flip_test=False); result=detector(Path('/tmp/anime-face-detector-smoke.png')); assert len(result)==1; assert float(result[0]['bbox'][4])>=0.95; assert result[0]['keypoints'].shape==(28,3); confidence=np.asarray(result[0]['keypoints'])[:,2]; assert float(confidence.min())>=0.60; assert float(confidence.mean())>=0.85" \
+        "from pathlib import Path; import cv2; import numpy as np; assert cv2.__version__=='5.1.0'; from PIL import Image; source=Image.open('/tmp/anime-face-detector-input.jpg'); source.crop((0,0,512,512)).save('/tmp/anime-face-detector-smoke.png'); from anime_face_detector.detector import LandmarkDetector; detector=LandmarkDetector('/opt/i2v/face-models/hrnetv2.safetensors',face_detector_name='yolov3',face_detector_checkpoint_path='/opt/i2v/face-models/yolov3.safetensors',device='cpu',flip_test=False); result=detector(Path('/tmp/anime-face-detector-smoke.png')); assert len(result)==1; assert float(result[0]['bbox'][4])>=0.95; assert result[0]['keypoints'].shape==(28,3); confidence=np.asarray(result[0]['keypoints'])[:,2]; assert float(confidence.min())>=0.60; assert float(confidence.mean())>=0.85" \
     && rm -f \
         /tmp/anime-face-detector-input.jpg \
         /tmp/anime-face-detector-smoke.png \
@@ -322,6 +338,7 @@ LABEL org.opencontainers.image.lokken-workflow.revision="f2dd2b315ea27c0a340ba7f
 
 COPY src/gen_automation/domain/__init__.py ./src/gen_automation/domain/__init__.py
 COPY src/gen_automation/domain/private_delivery.py ./src/gen_automation/domain/private_delivery.py
+COPY src/gen_automation/domain/worker_media.py ./src/gen_automation/domain/worker_media.py
 COPY src/gen_automation/i2v_worker ./src/gen_automation/i2v_worker
 COPY src/gen_automation/i2v_worker/comfy_h3_node.py /opt/comfyui/custom_nodes/GenAutomationH3/__init__.py
 COPY scripts/verify-h3-comfy-nodes.py /opt/i2v/bin/verify-h3-comfy-nodes.py
@@ -329,6 +346,7 @@ COPY scripts/verify_h3_native_workflow.py /opt/i2v/bin/verify_h3_native_workflow
 COPY scripts/verify_h3_eros_workflow.py /opt/i2v/bin/verify_h3_eros_workflow.py
 COPY scripts/verify_h3_contrast.py /opt/i2v/bin/verify_h3_contrast.py
 COPY scripts/verify_h3_lokken_workflow.py /opt/i2v/bin/verify_h3_lokken_workflow.py
+COPY scripts/verify_eros_v1.py /opt/i2v/bin/verify_eros_v1.py
 COPY --chmod=0555 scripts/i2v-runpod-entrypoint.sh /opt/i2v/bin/i2v-runpod-entrypoint
 COPY workflows/dasiwa-wan22-i2v-v1.api.json ./workflows/dasiwa-wan22-i2v-v1.api.json
 COPY workflows/minimax-h3-native-i2v.api.json ./workflows/minimax-h3-native-i2v.api.json

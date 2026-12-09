@@ -22,10 +22,13 @@
     data-h3-model-variant="{{ h3_model_variant }}"
     data-h3-advanced-sampling-enabled="{{ 'true' if h3_advanced_sampling_enabled else 'false' }}"
   >
+    {% set eros_v1 = video_profile == 'minimax_h3' and h3_model_variant == 'eros_v1' %}
     <header class="i2v-hero">
       <div class="i2v-hero-copy">
         {% if video_profile == 'minimax_h3' and h3_model_variant == 'eros_beta7_lokken' %}
         <p class="page-kicker">H3 Eros Beta 7 · Lokken HQ W6/INT8 · two-pass + RTX · {{ video_provider }}</p>
+        {% elif eros_v1 %}
+        <p class="page-kicker">MiniMax H3 · Eros Max v1.0 · Ref2VA Turbo INT8 · {{ video_provider }}</p>
         {% else %}
         <p class="page-kicker">{{ ('H3 Eros Max Beta 7 · Turbo INT8 HQ · VSA REF2VA' if h3_model_variant == 'eros_beta7' else ('H3 Eros Max Beta 5 · TURBO Hybrid INT8 · REF2VA' if h3_model_variant == 'eros_beta5' else ('MiniMax H3 FL2VA · INT8 Pruned' if h3_model_variant == 'fl2va_int8' else ('DaSiWa MiniMax H3 Hybrid V2 · non-Turbo' if h3_model_variant == 'hybrid_v2' else 'DaSiWa MiniMax H3 Turbo')))) if video_profile == 'minimax_h3' else 'DaSiWa Wan 2.2' }} · {{ video_provider }}</p>
         {% endif %}
@@ -160,7 +163,8 @@
         {% elif video_profile == 'minimax_h3' and h3_model_variant == 'eros_beta7' %}
         <p class="muted">For Beta 7, describe action, camera movement, and any audio cues naturally in this prompt. The author advises against the old H3 <code>overall_soundscape</code> section; your saved prompts are never rewritten. Beta 7 can still show reference and audio artifacts, so check short clips before a large batch. <a href="https://huggingface.co/TenStrip/10Eros-Max/discussions/77" target="_blank" rel="noopener noreferrer">Author's Beta 7 audio guidance</a></p>
         {% endif %}
-        <label class="i2v-prompt" for="i2v-negative"{% if video_profile == 'minimax_h3' and not h3_advanced_sampling_enabled %} hidden{% endif %}>
+        {% if eros_v1 %}<p class="muted">Refer to the uploaded image as &lt;Picture 1&gt;. Describe the subject, action in time order, camera, and sounds or dialogue. Both passes anchor frame zero. No hidden prompt rewriting.</p>{% endif %}
+        <label class="i2v-prompt" for="i2v-negative"{% if eros_v1 or video_profile == 'minimax_h3' and not h3_advanced_sampling_enabled %} hidden{% endif %}>
           <span>Negative prompt <small>Artifacts and motion to avoid</small></span>
           <textarea id="i2v-negative" name="negative_prompt" rows="4" maxlength="100000" data-negative-prompt{% if video_profile == 'minimax_h3' and not h3_advanced_sampling_enabled %} disabled{% endif %} placeholder="camera shake, background drift, identity change, anatomy deformation, flicker, frozen hold"></textarea>
           {% if video_profile == 'minimax_h3' and h3_advanced_sampling_enabled %}<small>Used by native CFG guidance when that pass's CFG differs from 1. At CFG 1, only the positive prompt is sampled.</small>{% endif %}
@@ -178,38 +182,55 @@
         {% endif %}
 
         <details class="i2v-advanced" data-advanced-settings{% if video_profile == 'minimax_h3' %} open{% endif %}>
-          {% if video_profile == 'minimax_h3' and h3_model_variant == 'eros_beta7_lokken' %}
+          {% if eros_v1 or (video_profile == 'minimax_h3' and h3_model_variant == 'eros_beta7_lokken') %}
+          {% if eros_v1 %}
+          <summary><span><strong>Eros Max v1 · image animation</strong><small>Single-pass preview or learned 2D refinement · first-pass audio · 24 fps</small></span></summary>
+          {% else %}
           <summary><span><strong>Lokken HQ · two-pass quality workflow</strong><small>Learned 3D latent upscale + refinement + RTX Super Resolution</small></span><span aria-hidden="true">⌄</span></summary>
+          {% endif %}
           <div class="i2v-settings-grid">
             <label>Clip length <select name="frame_count"><option value="124" selected>5.17 seconds</option><option value="158">6.58 seconds</option><option value="192">8 seconds</option><option value="243">10.13 seconds</option><option value="294">12.25 seconds</option><option value="362">15.08 seconds</option></select></label>
             <label>Encoded duration <output data-duration>5.17 seconds at 24 fps</output></label>
             <label>Aspect canvas width <input name="width" type="number" value="768" min="32" max="32768" step="1" required></label>
             <label>Aspect canvas height <input name="height" type="number" value="1344" min="32" max="32768" step="1" required></label>
+            {% if eros_v1 %}
+            <label>Workflow <select name="v1_mode"><option selected value="full">Full · two passes</option><option value="preview">Preview · first pass only</option></select></label>
+            <label>Attention <select name="v1_attention"><option value="sla" selected>SLA · 13% keep</option><option value="vsa">VSA · 10% keep</option><option value="dense">Dense · slower</option></select></label>
+            {% endif %}
             <label>Base megapixels <input name="lokken_base_megapixels" type="number" value="0.3" min="0.3" max="0.5" step="0.1" required></label>
             <label>Refinement megapixels <input name="lokken_target_megapixels" type="number" value="1" min="1" max="1.5" step="0.1" required></label>
             <label>First-pass steps <input name="steps" type="number" value="8" min="1" max="10000" step="1" required></label>
-            <label>Sampler · both passes <select name="sampler">{% for sampler in h3_samplers %}<option value="{{ sampler }}"{% if sampler == 'er_sde' %} selected{% endif %}>{{ sampler }}</option>{% endfor %}</select></label>
-            <label>Base scheduler <select name="scheduler">{% for scheduler in h3_schedulers %}<option value="{{ scheduler }}"{% if scheduler == 'sgm_uniform' %} selected{% endif %}>{{ scheduler }}</option>{% endfor %}</select></label>
+            <label>Sampler · both passes <select name="sampler">{% for sampler in h3_samplers %}<option value="{{ sampler }}"{% if sampler == ('lcm' if eros_v1 else 'er_sde') %} selected{% endif %}>{{ sampler }}</option>{% endfor %}</select></label>
+            <label>Base scheduler <select name="scheduler">{% for scheduler in h3_schedulers %}<option value="{{ scheduler }}"{% if scheduler == ('simple' if eros_v1 else 'sgm_uniform') %} selected{% endif %}>{{ scheduler }}</option>{% endfor %}</select></label>
             <label>Base denoise <input name="h3_denoise" type="number" value="1" min="0" max="1" step="any" required></label>
             <label>Refinement steps <input name="h3_refine_steps" type="number" value="3" min="1" max="10000" step="1" required></label>
             <label>Refinement denoise <input name="h3_refine_denoise" type="number" value="0.3" min="0" max="1" step="any" required></label>
-            <label>Refinement scheduler <select name="h3_refine_scheduler">{% for scheduler in h3_schedulers %}<option value="{{ scheduler }}"{% if scheduler == 'simple' %} selected{% endif %}>{{ scheduler }}</option>{% endfor %}</select></label>
+            <label>Refinement scheduler <select name="h3_refine_scheduler">{% for scheduler in h3_schedulers %}<option value="{{ scheduler }}"{% if scheduler == ('linear_quadratic' if eros_v1 else 'simple') %} selected{% endif %}>{{ scheduler }}</option>{% endfor %}</select></label>
             <label>Video shift <input name="video_shift" type="number" value="12" min="0.01" max="100" step="any" required></label>
             <label>Audio shift <input name="audio_shift" type="number" value="3" min="0.01" max="100" step="any" required></label>
             <label>Seed <input name="seed" type="number" value="-1" step="1"><small>−1 chooses a fresh seed. Both passes share it.</small></label>
+            {% if not eros_v1 %}
             <label>RTX final scale <input name="lokken_rtx_scale" type="number" value="1.2" min="1" max="1.2" step="0.01" required></label>
             <label>Film grain <input name="lokken_grain_strength" type="number" value="0.005" min="0" max="0.025" step="0.001" required><small>0 disables. Upstream grain is not seed-controlled.</small></label>
             <label>H.264 preset <select name="lokken_encoder_preset"><option selected>medium</option><option>slow</option><option>slower</option><option>veryslow</option></select><small>CRF18. Slower means more encoding time, not more model detail.</small></label>
+            {% endif %}
           </div>
           <label><input name="match_source_aspect" type="checkbox" checked> Match source aspect · MP-based resolution</label>
           <input name="match_source_resolution" type="checkbox" hidden disabled>
-          <p class="muted" data-resolution-summary aria-live="polite">Select an image to see base, refinement and RTX output dimensions.</p>
+          <p class="muted" data-resolution-summary aria-live="polite">Select an image to see {% if eros_v1 %}preview and refined output{% else %}base, refinement and RTX output{% endif %} dimensions.</p>
+          {% if eros_v1 %}
+          <p>Start with LCM / simple at 8 steps; try 10–12 with the same seed for comparison. Full adds a learned upscale and refinement; preview skips both. Both export native H.264 with the generated audio. No RTX dependency, extra Turbo adapter, or interpolation.</p>
+          <p class="muted">Leave LoRAs off for your first clip. Use v1-adapted low-rank MLP LoRAs or low-rank sliders; old high-rank H3 adapters can overpower the model. Strengths are never silently rescaled.</p>
+          <button type="button" class="secondary-button" data-h3-defaults>Restore Eros v1 defaults</button>
+          <a href="https://civitai.red/models/2851079/h3-eros-max?modelVersionId=3481735" target="_blank" rel="noopener noreferrer">Creator’s model notes</a>
+          {% else %}
           <p class="muted">Full Lokken simple-v5 recipe: HQ W6/INT8 checkpoint, Kitchen + trained VSA 10%, CFG1 and original-image frame-zero guidance at both resolutions. First-pass audio is preserved. RTX ULTRA at strength1 uses 10-bit RGB internally; the final SDR MP4 is 8-bit H.264, not HDR. No additional Turbo LoRA, interpolation or tiled refinement.</p>
           <p class="muted">For more detail, Lokken suggests 0.4–0.5 MP base, 1.2–1.5 MP refinement and up to 10–12 base steps if memory allows. This costs more GPU time and may exhaust memory. Start with a short clip; flicker removal and exact image preservation are not guaranteed. At CFG1 the negative prompt is not used.</p>
           <p class="muted">The aspect canvas controls shape, not final pixel dimensions. Both guides centre-crop the original image to that shape; matching the source aspect preserves composition. The soundtrack comes from the first pass. Existing presets/jobs remain on their original workflow.</p>
           <button class="secondary-button" type="button" data-h3-defaults>Restore Lokken recommended defaults</button>
           <p class="muted"><a href="https://huggingface.co/LokkenJP/TenEros_Max_optimized_learned/blob/f2dd2b315ea27c0a340ba7f3e03ef078e4753c28/SampleWorkFlowTwoPassOptimized/H3_Turbo_2Pass_ErosMax_b7_simple_v5.json" target="_blank" rel="noopener noreferrer">Pinned author-linked workflow</a> · Full mode only; Preview caching and experimental continuation are not enabled.</p>
           <p class="muted">Lokken/Elvax/Jean Thompson post-processing includes GPL/AGPL code. <a href="https://github.com/LordLocksley/ComfyUI-Lokken-VideoTools/tree/0f2eeb3c15e9bf04dff57aa915c8016ef92317ca" target="_blank" rel="noopener noreferrer">Exact node source and licenses</a> · <a href="https://github.com/neuraln-cyber/gen-automation{% if worker_source_revision %}/tree/{{ worker_source_revision }}{% endif %}" target="_blank" rel="noopener noreferrer">Integration source, build scripts and dependency notices</a>. NVIDIA runtime and model terms are separate.</p>
+          {% endif %}
           {% elif video_profile == 'minimax_h3' %}
           <summary><span><strong>Clip settings</strong><small>H3 video + audio · optional source-size AI refinement</small></span><span aria-hidden="true">⌄</span></summary>
           <div class="i2v-settings-grid">

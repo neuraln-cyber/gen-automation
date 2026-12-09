@@ -270,7 +270,7 @@ def test_ready_reports_nonsecret_exact_worker_capability_identity(tmp_path: Path
             ),
             "yolo_sha256": ("23bbc708146bcbc1c910f00fe152adbc70d7658d875a0121eaf4ee61d978b2c4"),
             "hrnet_sha256": ("e71271376406a743c01528a0460637fcc06e72aeeea583f85007cc72dc8b7a4a"),
-            "opencv_sha256": ("211e581f5a4670acbbe08fff36a35e9946039d2eea28b80394632d036d1be527"),
+            "opencv_sha256": ("a72c1fac7078050d2fc7d269169a299faa5064dd7746c71732434c435240ded8"),
         },
     }
     assert "model_objects_json" not in response.text.casefold()

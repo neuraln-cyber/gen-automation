@@ -20,6 +20,7 @@ import uvicorn
 from pydantic import ValidationError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from gen_automation.domain.worker_media import comfy_media_environment
 from gen_automation.gpu_worker.app import create_worker_app
 from gen_automation.gpu_worker.artifacts import (
     ArtifactBootstrapError,
@@ -372,6 +373,7 @@ def build_comfy_environment(source: Mapping[str, str]) -> dict[str, str]:
         ):
             result[name] = value
     result.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    result.update(comfy_media_environment(source))
     result.update(_FIXED_CHILD_ENVIRONMENT)
     return result
 

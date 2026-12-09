@@ -319,7 +319,7 @@ def test_dashboard_eros_defaults_and_isolated_recipe(client):
     script = (ROOT / "src/gen_automation/static/i2v.js").read_text(encoding="utf-8")
     assert "i2v-draft-v3:${videoProfile}:${h3ModelVariant}" in script
     assert (
-        'const cleanEros = modelChanged && ["eros_beta5", "eros_beta7"].includes(h3ModelVariant)'
+        'const cleanEros = modelChanged && ["eros_beta5", "eros_beta7", "eros_v1"].includes('
         in script
     )
     assert "applySettings(cleanEros ? { ...workerSettingDefaults" in script

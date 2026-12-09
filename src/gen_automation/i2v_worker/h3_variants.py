@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from typing import Literal
 
+from gen_automation.i2v_worker import eros_v1
 from gen_automation.i2v_worker.h3_lokken import (
     LOKKEN_BYTES,
     LOKKEN_ENCODER_BYTES,
@@ -18,7 +19,13 @@ from gen_automation.i2v_worker.h3_lokken import (
 )
 
 H3Variant = Literal[
-    "turbo_v2", "hybrid_v2", "fl2va_int8", "eros_beta5", "eros_beta7", "eros_beta7_lokken"
+    "eros_v1",
+    "turbo_v2",
+    "hybrid_v2",
+    "fl2va_int8",
+    "eros_beta5",
+    "eros_beta7",
+    "eros_beta7_lokken",
 ]
 H3_TURBO_V2_SHA256 = "37c17fd91971c17e02e60798a05eec48d881e1bb970d6309f58cf134a2d03a6b"
 H3_EROS_SHA256 = "4dd965496e5b1b83cd13c65cbe7a535b8a4d94ae768a7646b4e336d52c4781cf"
@@ -54,6 +61,20 @@ H3_EROS_MODELS = {
     **H3_NATIVE_MODELS,
     "diffusion_model": (H3_EROS_SHA256, H3_EROS_BYTES, H3_EROS_FILENAME),
 }
+H3_V1_MODELS = {
+    **H3_NATIVE_MODELS,
+    "diffusion_model": eros_v1.CHECKPOINT,
+    eros_v1.UPSCALE_ROLE: eros_v1.UPSCALER,
+}
+
+
+def h3_v1_models_match(objects: Mapping[str, Mapping[str, object]]) -> bool:
+    return set(objects) == set(H3_V1_MODELS) and all(
+        (objects[k].get("sha256"), objects[k].get("bytes"), objects[k].get("target_filename")) == v
+        for k, v in H3_V1_MODELS.items()
+    )
+
+
 H3_EROS_BETA7_MODELS = {
     **H3_NATIVE_MODELS,
     "diffusion_model": (H3_EROS_BETA7_SHA256, H3_EROS_BETA7_BYTES, H3_EROS_BETA7_FILENAME),
@@ -129,6 +150,12 @@ def h3_job_matches_variant(settings: Mapping[str, object], variant: str) -> bool
 
 
 def h3_manifest_matches_variant(model: Mapping[str, object], variant: str) -> bool:
+    if variant == eros_v1.VARIANT:
+        return (
+            model.get("sha256"),
+            model.get("bytes"),
+            model.get("target_filename"),
+        ) == eros_v1.CHECKPOINT
     if variant == LOKKEN_VARIANT:
         return (
             model.get("sha256") == LOKKEN_SHA256

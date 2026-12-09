@@ -31,7 +31,7 @@ psutil
 alembic
 sqlalchemy>=2.0.0
 filelock
-av>=18.0.0
+# PyAV and headless OpenCV come from media-runtime/linux-cp311.explicit.
 comfy-kitchen==0.2.36
 comfy-aimdo==0.5.5
 requests
@@ -54,7 +54,6 @@ matplotlib
 # Matplotlib's latest contourpy wheel targets Python 3.12+, unlike this image.
 contourpy<1.4
 mss
-opencv-python-headless==4.14.0.94
 
 # HTTP worker, queue integration, and artifact bootstrap dependencies.
 boto3>=1.39,<2

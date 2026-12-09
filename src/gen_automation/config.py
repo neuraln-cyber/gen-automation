@@ -37,6 +37,7 @@ from gen_automation.i2v_worker.h3_variants import (
     h3_lokken_models_match,
     h3_manifest_matches_variant,
     h3_native_models_match,
+    h3_v1_models_match,
 )
 from gen_automation.i2v_worker.manifest_contract import validated_i2v_manifest_objects
 
@@ -1178,11 +1179,28 @@ class Settings(BaseSettings):
                                 and not h3_native_models_match(manifest_objects)
                             ):
                                 errors.append("Native H3 requires the exact official model set")
+                            if (
+                                self.i2v_profile == "minimax_h3"
+                                and self.i2v_h3_model_variant == "eros_v1"
+                            ):
+                                if not h3_v1_models_match(manifest_objects):
+                                    errors.append(
+                                        "Eros v1 requires the five exact reviewed model files"
+                                    )
+                                if not (
+                                    self.i2v_h3_first_frame_enabled
+                                    and self.i2v_h3_advanced_sampling_enabled
+                                ):
+                                    errors.append(
+                                        "Eros v1 requires first-frame and advanced sampling"
+                                    )
                             # Preserve this legacy capability flag across recipe switches;
                             # each recipe must still carry its own exactly validated upscaler.
                             upscaler_role = (
                                 "h3_lokken_upscaler"
                                 if self.i2v_h3_model_variant == "eros_beta7_lokken"
+                                else "h3_v1_upscaler"
+                                if self.i2v_h3_model_variant == "eros_v1"
                                 else "h3_latent_upscaler"
                             )
                             if self.i2v_h3_source_resolution_enabled and (

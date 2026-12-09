@@ -23,7 +23,8 @@ psutil
 alembic
 sqlalchemy>=2.0.0
 filelock
-av>=16.0.0
+# PyAV and OpenCV (including ultralytics' opencv-python) come from
+# media-runtime/linux-cp312.explicit, with a single patched FFmpeg ABI.
 comfy-kitchen==0.2.20
 comfy-aimdo==0.4.10
 requests
@@ -41,7 +42,6 @@ comfy-angle
 segment-anything==1.0
 scikit-image==0.26.0
 piexif==1.1.3
-opencv-python-headless==4.14.0.94
 dill==0.4.1
 matplotlib==3.11.1
 ultralytics==8.4.110

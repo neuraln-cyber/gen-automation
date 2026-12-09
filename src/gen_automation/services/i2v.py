@@ -1218,6 +1218,7 @@ def _normalized_settings(value: dict[str, Any]) -> dict[str, Any]:
             "eros_beta5",
             "eros_beta7",
             "eros_beta7_lokken",
+            "eros_v1",
         }:
             return GenerationSettings.model_validate(normalized).model_dump(mode="json")
         return normalized

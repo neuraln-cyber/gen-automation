@@ -78,10 +78,15 @@ license texts and copyright notices in
 
 ## OpenCV Python headless
 
-- Distribution: `opencv-python-headless==4.14.0.94`
-- Linux wheel SHA-256: `211e581f5a4670acbbe08fff36a35e9946039d2eea28b80394632d036d1be527`
-- License and bundled third-party notices: preserved by the installed wheel in
-  its distribution metadata.
+- The two workers use conda-forge's headless OpenCV 5.1.0. The Python binding
+  archive SHA-256 is `a72c1fac7078050d2fc7d269169a299faa5064dd7746c71732434c435240ded8`.
+  The matching native OpenCV, PyAV 18.1.0 and FFmpeg 9.1 (GPL build, including
+  x264) archives are identified in `media-runtime/linux-cp{311,312}.explicit`.
+- Upstream: [OpenCV](https://github.com/opencv/opencv), [PyAV](https://github.com/PyAV-Org/PyAV),
+  [FFmpeg 9.1](https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz).
+  Installed package notices and the exact conda recipes (source URLs, integrity
+  hashes, patches and build options) are retained under
+  `/opt/worker-media/share/{package-notices,media-recipes}`.
 
 ## Community MiniMax H3 latent upscaler
 

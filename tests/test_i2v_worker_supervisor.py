@@ -335,7 +335,18 @@ def test_video_image_reuses_the_hardened_image_queue_consumer() -> None:
     root = Path(__file__).resolve().parents[1]
     image = (root / "Dockerfile.worker").read_text(encoding="utf-8")
     video = (root / "Dockerfile.i2v-worker").read_text(encoding="utf-8")
-    assert video.split("FROM pytorch/", 1)[0] == image.split("FROM pytorch/", 1)[0]
+    # Only the interpreter-specific media lock may differ prior to the CUDA
+    # stages. The entire Go queue-consumer builder must remain byte-identical.
+    video_prefix = video.split("FROM pytorch/", 1)[0]
+    image_prefix = image.split("FROM pytorch/", 1)[0]
+    assert video_prefix.count("COPY media-runtime/linux-cp311.explicit") == 1
+    assert image_prefix.count("COPY media-runtime/linux-cp312.explicit") == 1
+    assert (
+        video_prefix.replace(
+            "COPY media-runtime/linux-cp311.explicit", "COPY media-runtime/linux-cp312.explicit"
+        )
+        == image_prefix
+    )
     assert "COPY --from=salad-queue-worker-builder --chmod=0555" in video
     assert "RUN test -x /usr/local/bin/salad-http-job-queue-worker" in video
 

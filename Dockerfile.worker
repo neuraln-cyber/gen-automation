@@ -1,5 +1,15 @@
 # syntax=docker/dockerfile:1.7.1@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
+FROM python:3.12.16-slim@sha256:8523d6abeb48ceae0b7240d30c5808fc26cb79c1a635bacdf19cf3baecfbec07 AS verified-media
+ADD --checksum=sha256:9a97976244929bbae28fb1fae504e74a3e7e6d1932870e3a03321f01b7fbd07b \
+    https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-0.tar.bz2 /tmp/mamba.tar.bz2
+COPY media-runtime/linux-cp312.explicit /tmp/media.explicit
+COPY media-runtime/build.py /tmp/verify-media-prefix.py
+ENV MAMBA_ROOT_PREFIX=/opt/media-build-cache
+RUN python -c "import tarfile; tarfile.open('/tmp/mamba.tar.bz2').extract('bin/micromamba','/tmp',filter='data')" \
+    && /tmp/bin/micromamba --no-rc create -y -p /opt/worker-media --file /tmp/media.explicit \
+    && python /tmp/verify-media-prefix.py /tmp/media.explicit
+
 FROM golang:1.26.9-alpine@sha256:3082400e369fa24d5fc60bca20edab3f6d604e0c5a690ec66b295eff4dd87ade AS salad-queue-worker-builder
 
 ENV SALAD_QUEUE_WORKER_COMMIT=73d7a3c80a73f26339194e024cb47c8501c67f75 \
@@ -196,6 +206,13 @@ RUN python /tmp/install-worker-security.py /tmp/requirements-worker-security.loc
     && rm -f /tmp/install-worker-security.py /tmp/requirements-worker-security.lock
 
 COPY requirements.lock requirements-comfy.lock requirements-worker-base.txt ./
+COPY --from=verified-media /opt/worker-media /opt/worker-media
+# The Ubuntu worker may load its system libcrypto before OpenCV imports libs2n.
+# Select the fixed TLS and JPEG ABIs before TorchVision/Pillow load their codecs.
+# Never put the entire media libdir on the provider's CUDA search path.
+ENV LD_PRELOAD=/opt/worker-media/lib/libcrypto.so.3:/opt/worker-media/lib/libssl.so.3:/opt/worker-media/lib/libjpeg.so.8 \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+COPY media-runtime/bind.py media-runtime/native_loader.py media-runtime/verify.py /opt/worker-media-tools/
 
 RUN python -c "import sys; assert sys.version_info[:2] == (3, 12)" \
     && python -m venv \
@@ -207,6 +224,9 @@ RUN python -c "import sys; assert sys.version_info[:2] == (3, 12)" \
     && /opt/worker-venv/bin/python -c "import sys; assert sys.version_info[:2] == (3, 12); assert sys.prefix == '/opt/worker-venv'; assert sys.prefix != sys.base_prefix" \
     && /opt/worker-venv/bin/python -m pip install --only-binary=:all: --require-hashes --no-deps -r requirements.lock \
     && /opt/worker-venv/bin/python -m pip install --only-binary=:all: --require-hashes --no-deps -r requirements-comfy.lock \
+    && /opt/worker-venv/bin/python /opt/worker-media-tools/bind.py \
+    && /opt/worker-venv/bin/python /opt/worker-media-tools/verify.py \
+    && /opt/worker-venv/bin/python /opt/worker-media-tools/verify.py torch-first \
     && /opt/worker-venv/bin/python -c "import cv2, dill, matplotlib, piexif, segment_anything, skimage, ultralytics; import torch, torchaudio, torchvision; assert all('/opt/worker-venv/' not in module.__file__ for module in (torch, torchaudio, torchvision)); assert torch.__version__.split('+')[0] == '2.11.0'; assert torchvision.__version__.split('+')[0] == '0.26.0'; assert torchaudio.__version__.split('+')[0] == '2.11.0'" \
     && test -d /opt/comfyui/comfy/ldm/anima \
     && test -f /opt/comfyui/comfy/text_encoders/anima.py \
@@ -228,6 +248,7 @@ COPY src/gen_automation/domain/deliverability.py ./src/gen_automation/domain/del
 COPY src/gen_automation/domain/generation_limits.py ./src/gen_automation/domain/generation_limits.py
 COPY src/gen_automation/domain/private_delivery.py ./src/gen_automation/domain/private_delivery.py
 COPY src/gen_automation/domain/signing.py ./src/gen_automation/domain/signing.py
+COPY src/gen_automation/domain/worker_media.py ./src/gen_automation/domain/worker_media.py
 COPY --from=salad-queue-worker-builder --chmod=0555 \
     /out/salad-http-job-queue-worker \
     /usr/local/bin/salad-http-job-queue-worker
