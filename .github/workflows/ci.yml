@@ -216,6 +216,11 @@ jobs:
           assert os.geteuid() != 0;
           subprocess.run([sys.executable, "/opt/worker-media-tools/verify.py", "torch-first"],
           env=worker.build_comfy_environment(os.environ), check=True)'
+      - name: Check image detector workspace before and after detector construction
+        run: >-
+          docker run --rm --network none
+          -v "$PWD/scripts/verify-image-detector-workspace.py:/tmp/probe.py:ro"
+          --entrypoint /opt/worker-venv/bin/python gen-automation-gpu-worker:test /tmp/probe.py
       - name: Generate GPU worker image SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
