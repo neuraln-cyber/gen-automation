@@ -1,4 +1,5 @@
 .git
+.megacmd-build-cache
 .github
 .venv
 __pycache__

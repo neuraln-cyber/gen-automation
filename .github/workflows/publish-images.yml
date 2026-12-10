@@ -57,12 +57,18 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch the private MEGAcmd input for its published image
+        if: matrix.component == 'control-plane-mega'
+        uses: ./.github/actions/fetch-megacmd
+        with:
+          ssh-key: ${{ secrets.MEGACMD_CACHE_READ_KEY }}
       - name: Build and push the immutable image
         id: push
         uses: docker/build-push-action@f9f3042f7e2789586610d6e8b85c8f03e5195baf # v7.2.0
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          secret-files: ${{ matrix.component == 'control-plane-mega' && 'megacmd_package=.megacmd-build-cache/megacmd_2.7.1-1.1_amd64.deb' || '' }}
           platforms: linux/amd64
           push: true
           tags: ${{ env.IMAGE_NAME }}:sha-${{ env.SOURCE_SHA }}

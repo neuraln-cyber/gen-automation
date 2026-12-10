@@ -16,6 +16,7 @@ build/
 node_modules/
 
 # Local configuration and secrets
+.megacmd-build-cache/
 .env
 .env.*
 !.env.example

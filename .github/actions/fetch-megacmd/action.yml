@@ -1,0 +1,28 @@
+name: Fetch pinned MEGAcmd build input
+description: Fetch and verify the official Debian package mirrored in the private build cache.
+inputs:
+  ssh-key:
+    description: Read-only deploy key valid only for the package mirror
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check out the exact package revision
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: neuraln-cyber/gen-automation-private-build-cache
+        ref: 4e838f3f2ddf9c4f896d76219c542368edae98f6
+        ssh-key: ${{ inputs.ssh-key }}
+        ssh-strict: true
+        persist-credentials: false
+        path: .megacmd-build-cache
+    - name: Verify the remote package bytes
+      shell: bash
+      working-directory: .megacmd-build-cache
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = 4e838f3f2ddf9c4f896d76219c542368edae98f6
+        package=megacmd_2.7.1-1.1_amd64.deb
+        test -f "$package" && test ! -L "$package"
+        test "$(stat --format=%s "$package")" = 21433888
+        printf '%s  %s\n' c5eac2e35031701bee220d0d95e9be87cef15d86fd525e0fadb668e11e3162bc "$package" | sha256sum --check --strict -

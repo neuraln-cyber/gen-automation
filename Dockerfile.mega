@@ -32,7 +32,8 @@ COPY requirements.lock ./
 # SHA-256. The credential-bearing profile is mounted only at runtime.
 ARG MEGACMD_DEB_URL=https://mega.nz/linux/repo/Debian_13/amd64/megacmd_2.7.1-1.1_amd64.deb
 ARG MEGACMD_DEB_SHA256=c5eac2e35031701bee220d0d95e9be87cef15d86fd525e0fadb668e11e3162bc
-RUN test -n "${MEGACMD_DEB_URL}" \
+RUN --mount=type=secret,id=megacmd_package,target=/run/secrets/megacmd.deb \
+    test -n "${MEGACMD_DEB_URL}" \
     && test -n "${MEGACMD_DEB_SHA256}" \
     && case "${MEGACMD_DEB_URL}" in \
         https://mega.nz/linux/repo/*|https://mega.io/linux/repo/*) ;; \
@@ -41,13 +42,15 @@ RUN test -n "${MEGACMD_DEB_URL}" \
     && echo "${MEGACMD_DEB_SHA256}" | grep -Eq '^[0-9a-fA-F]{64}$' \
     && apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates curl \
-    && curl \
+    && if test -f /run/secrets/megacmd.deb; then \
+           cp /run/secrets/megacmd.deb /tmp/megacmd.deb; \
+       else curl \
         --fail \
         --location \
         --proto '=https' \
         --tlsv1.2 \
         --output /tmp/megacmd.deb \
-        "${MEGACMD_DEB_URL}" \
+        "${MEGACMD_DEB_URL}"; fi \
     && echo "${MEGACMD_DEB_SHA256}  /tmp/megacmd.deb" | sha256sum -c - \
     && test "$(dpkg-deb --field /tmp/megacmd.deb Package)" = "megacmd" \
     && test "$(dpkg-deb --field /tmp/megacmd.deb Version)" = "2.7.1-1.1" \

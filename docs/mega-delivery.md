@@ -144,6 +144,15 @@ build and supplies `mega-ls`, `mega-mkdir`, `mega-find`, `mega-put`, and
 checked in `Dockerfile.mega`; upgrades go through an explicit image canary, not
 MEGAcmd auto-update inside a running container.
 
+The official repository prunes old releases. Trusted CI jobs and immutable
+publication read the exact same Debian package from a private, commit-pinned
+mirror. Its package-only deploy key is read-only and is never passed to Docker.
+The checkout is excluded from the build context; only the package bytes are
+mounted into the installation step. Both paths check the same SHA-256, package
+name, version, and architecture before installation. Forks and Dependabot do
+not receive the private key and use the original vendor URL; the build fails
+closed if that URL is unavailable.
+
 Primary documentation:
 
 - <https://github.com/meganz/MEGAcmd>
@@ -157,6 +166,10 @@ Build the runtime with:
 ```sh
 docker build -f Dockerfile.mega -t gen-automation-control-plane-mega .
 ```
+
+For an offline package source, add
+`--secret id=megacmd_package,src=/path/to/megacmd_2.7.1-1.1_amd64.deb`
+to this command. Never use a MEGA user profile or credential file as the input.
 
 Never place the credential-bearing MEGAcmd profile in an image layer, build
 cache, support bundle, or ordinary backup.

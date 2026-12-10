@@ -332,12 +332,25 @@ jobs:
           free -m
           df -h /
           docker system df
+      - name: Fetch private MEGAcmd input for trusted builds
+        id: mega-cache
+        if: >-
+          github.event_name == 'push' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+           github.actor != 'dependabot[bot]')
+        uses: ./.github/actions/fetch-megacmd
+        with:
+          ssh-key: ${{ secrets.MEGACMD_CACHE_READ_KEY }}
       - name: Build MEGA-enabled control-plane image
-        run: >-
-          docker build
-          --file Dockerfile.mega
-          --tag gen-automation-control-plane-mega:test
-          .
+        env:
+          CACHE_FETCHED: ${{ steps.mega-cache.outcome }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$CACHE_FETCHED" == success ]]; then
+            args+=(--secret id=megacmd_package,src=.megacmd-build-cache/megacmd_2.7.1-1.1_amd64.deb)
+          fi
+          docker build "${args[@]}" --file Dockerfile.mega --tag gen-automation-control-plane-mega:test .
       - name: Generate MEGA-enabled control-plane image SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
