@@ -239,6 +239,23 @@ jobs:
       # Unlike the split image-worker base, the video image inherits the full
       # upstream CUDA layer. Have the daemon register its immutable layers
       # before BuildKit exports the new layers into that same image store.
+      - name: Reserve swap for the disposable runner's CUDA layer export
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The daemon exports on the runner host, not inside a build stage.
+          # Two hosted VMs exhausted RAM and their small default swap at this point.
+          if (( $(awk '/^SwapTotal:/ {print $2}' /proc/meminfo) < 16 * 1024 * 1024 )); then
+            (( $(df -Pk /var/tmp | awk 'END {print $4}') >= 48 * 1024 * 1024 ))
+            swap_file="$(sudo mktemp /var/tmp/gen-automation-ci-swap.XXXXXXXX)"
+            sudo chmod 0600 "$swap_file"
+            sudo fallocate --length 16G "$swap_file"
+            sudo mkswap "$swap_file" >/dev/null
+            sudo swapon "$swap_file"
+          fi
+          (( $(awk '/^SwapTotal:/ {print $2}' /proc/meminfo) >= 16 * 1024 * 1024 - 4 ))
+          free -m
+          # The swap is local to this ephemeral VM; no deployed service uses it.
       - name: Seed the local immutable I2V runtime layers
         id: i2v_base
         run: |
