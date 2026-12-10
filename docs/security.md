@@ -99,6 +99,14 @@ acceptable substitute for age, consent, rights, or jurisdiction verification.
 - Rate limits apply to authentication, signed-URL issuance, and webhooks.
 - TOTP is mandatory for every production administrative login and
   reauthentication.
+- On the staging dashboard only, an operator may explicitly select one enrolled
+  owner by immutable account UUID with `GEN_AUTOMATION_AUTH_DASHBOARD_PASSWORD_OWNER_ID`.
+  This owner's regular browser sign-in then needs only their username and password.
+  A stolen password can grant ordinary dashboard access. Keep the authenticator:
+  password-only sessions cannot perform actions requiring recent authentication
+  until the owner completes the existing password + TOTP check. Other accounts
+  and direct API logins still require TOTP. Remove the setting to restore the
+  normal sign-in form and reject existing password-only sessions on their next request.
 - Normal administrator invitations require an owner with `MANAGE_USERS`,
   same-origin and CSRF proof, and recent authentication. The 256-bit capability
   is returned only once, stored only as SHA-256, bounded by expiry, and accepted

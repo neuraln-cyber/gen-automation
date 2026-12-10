@@ -1,5 +1,8 @@
 # syntax=docker/dockerfile:1.7.1@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
+# Trusted builders override this empty stage with a single-file local context.
+FROM scratch AS megacmd-input
+
 FROM python:3.12.16-slim@sha256:8523d6abeb48ceae0b7240d30c5808fc26cb79c1a635bacdf19cf3baecfbec07
 
 LABEL org.opencontainers.image.title="gen-automation-control-plane-mega" \
@@ -32,7 +35,8 @@ COPY requirements.lock ./
 # SHA-256. The credential-bearing profile is mounted only at runtime.
 ARG MEGACMD_DEB_URL=https://mega.nz/linux/repo/Debian_13/amd64/megacmd_2.7.1-1.1_amd64.deb
 ARG MEGACMD_DEB_SHA256=c5eac2e35031701bee220d0d95e9be87cef15d86fd525e0fadb668e11e3162bc
-RUN test -n "${MEGACMD_DEB_URL}" \
+RUN --mount=type=bind,from=megacmd-input,target=/run/megacmd-input,ro \
+    test -n "${MEGACMD_DEB_URL}" \
     && test -n "${MEGACMD_DEB_SHA256}" \
     && case "${MEGACMD_DEB_URL}" in \
         https://mega.nz/linux/repo/*|https://mega.io/linux/repo/*) ;; \
@@ -41,13 +45,15 @@ RUN test -n "${MEGACMD_DEB_URL}" \
     && echo "${MEGACMD_DEB_SHA256}" | grep -Eq '^[0-9a-fA-F]{64}$' \
     && apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates curl \
-    && curl \
+    && if test -f /run/megacmd-input/megacmd.deb; then \
+           cp /run/megacmd-input/megacmd.deb /tmp/megacmd.deb; \
+       else curl \
         --fail \
         --location \
         --proto '=https' \
         --tlsv1.2 \
         --output /tmp/megacmd.deb \
-        "${MEGACMD_DEB_URL}" \
+        "${MEGACMD_DEB_URL}"; fi \
     && echo "${MEGACMD_DEB_SHA256}  /tmp/megacmd.deb" | sha256sum -c - \
     && test "$(dpkg-deb --field /tmp/megacmd.deb Package)" = "megacmd" \
     && test "$(dpkg-deb --field /tmp/megacmd.deb Version)" = "2.7.1-1.1" \

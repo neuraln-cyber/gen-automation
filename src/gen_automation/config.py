@@ -230,6 +230,7 @@ class Settings(BaseSettings):
     auth_enabled: bool = False
     auth_development_bypass_enabled: bool = False
     auth_require_totp: bool = True
+    auth_dashboard_password_owner_id: UUID | None = None
     auth_totp_active_key_id: str | None = None
     auth_totp_encryption_keys: dict[str, SecretStr] = Field(default_factory=dict)
     auth_session_absolute_seconds: int = Field(default=12 * 60 * 60, ge=900, le=90 * 86400)
@@ -721,6 +722,13 @@ class Settings(BaseSettings):
             _parse_trusted_proxy_cidrs(self.trusted_proxy_cidrs)
         except ValueError as error:
             errors.append(str(error))
+
+        if self.auth_dashboard_password_owner_id is not None and (
+            self.environment not in {Environment.STAGING, Environment.TEST}
+            or not self.auth_enabled
+            or not self.auth_require_totp
+        ):
+            errors.append("dashboard password login requires staging with authentication and TOTP")
 
         if self.auth_enabled:
             session_secret = self.session_secret.get_secret_value()

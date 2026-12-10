@@ -90,3 +90,18 @@ def test_video_export_seeds_only_the_final_digest_and_checks_layer_identity() ->
     inventory = workflow.index("Generate DaSiWa I2V worker image SBOM")
     release = workflow.index('docker image rm "$I2V_BASE"')
     assert seed < build < identity < smoke < inventory < release
+
+
+def test_export_swap_is_limited_to_the_free_ci_host_before_the_real_video_build() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    container = workflow.split("  container:\n", 1)[1]
+    reserve = container.split("      - name: Reserve swap ", 1)[1].split("      - name:", 1)[0]
+    assert "runs-on: ubuntu-24.04" in container
+    assert "df -Pk /var/tmp" in reserve and ">= 48 * 1024 * 1024" in reserve
+    assert 'sudo chmod 0600 "$swap_file"' in reserve
+    assert 'sudo fallocate --length 16G "$swap_file"' in reserve
+    assert 'sudo swapon "$swap_file"' in reserve and "/proc/meminfo" in reserve
+    assert container.index("      - name: Reserve swap ") < container.index(
+        'docker pull --platform=linux/amd64 "$base"'
+    )
+    assert "continue-on-error" not in reserve

@@ -45,6 +45,7 @@ def build_authentication_runtime(settings: Settings) -> AuthenticationRuntime:
         session_hmac_key=settings.session_secret.get_secret_value(),
         policy=AuthenticationPolicy(
             require_totp=settings.auth_require_totp,
+            dashboard_password_owner_id=settings.auth_dashboard_password_owner_id,
             session_absolute_seconds=settings.auth_session_absolute_seconds,
             session_idle_seconds=settings.auth_session_idle_seconds,
             recent_auth_seconds=settings.auth_recent_auth_seconds,

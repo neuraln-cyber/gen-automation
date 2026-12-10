@@ -64,6 +64,16 @@ class AuthenticationPolicy:
     login_window_seconds: int
     login_max_failures: int
     login_lockout_seconds: int
+    dashboard_password_owner_id: UUID | None = None
+
+    def permits_dashboard_password(self, user: AdminUser) -> bool:
+        return (
+            self.dashboard_password_owner_id is not None
+            and user.id == self.dashboard_password_owner_id
+            and user.role == AdminRole.OWNER
+            and user.totp_confirmed_at is not None
+            and user.totp_secret_ciphertext is not None
+        )
 
     def __post_init__(self) -> None:
         if not 900 <= self.session_absolute_seconds <= 90 * 86400:
@@ -363,6 +373,7 @@ class AuthenticationService:
         client_context: str,
         user_agent: str | None,
         correlation_id: str,
+        browser_form: bool = False,
         now: datetime | None = None,
     ) -> LoginResult:
         observed_at = _as_utc(now or datetime.now(UTC))
@@ -412,6 +423,14 @@ class AuthenticationService:
             mfa_required = self.policy.require_totp or (
                 user is not None and user.totp_confirmed_at is not None
             )
+            # Only the browser route selects this channel. A supplied code is always checked.
+            if (
+                browser_form
+                and totp_code is None
+                and user is not None
+                and self.policy.permits_dashboard_password(user)
+            ):
+                mfa_required = False
             valid = bool(user is not None and user.is_active and not user_is_locked)
             valid = valid and verification.valid
             if valid and mfa_required:
@@ -769,7 +788,11 @@ class AuthenticationService:
             or browser_session.credential_version != user.credential_version
             or observed_at >= _as_utc(browser_session.expires_at)
             or observed_at >= _as_utc(browser_session.idle_expires_at)
-            or (self.policy.require_totp and browser_session.mfa_verified_at is None)
+            or (
+                self.policy.require_totp
+                and browser_session.mfa_verified_at is None
+                and not self.policy.permits_dashboard_password(user)
+            )
         )
         if invalid:
             if browser_session.revoked_at is None:
@@ -828,6 +851,8 @@ class AuthenticationService:
         now: datetime | None = None,
     ) -> None:
         observed_at = _as_utc(now or datetime.now(UTC))
+        if self.policy.require_totp and principal.mfa_verified_at is None:
+            raise RecentAuthenticationRequiredError("recent authentication required")
         if observed_at >= principal.reauthenticated_at + timedelta(
             seconds=self.policy.recent_auth_seconds
         ):
