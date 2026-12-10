@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -68,6 +69,27 @@ def test_i2v_ready_idle_default_is_bounded_but_long_sessions_remain_explicit(
 def test_production_configuration_fails_closed() -> None:
     with pytest.raises(ValidationError):
         Settings(environment=Environment.PRODUCTION)
+
+
+@pytest.mark.parametrize(
+    "environment,enabled,require_totp",
+    [
+        (Environment.PRODUCTION, True, True),
+        (Environment.LOCAL, True, True),
+        (Environment.STAGING, False, True),
+        (Environment.STAGING, True, False),
+    ],
+)
+def test_dashboard_password_policy_rejects_unsafe_environments(
+    environment: Environment, enabled: bool, require_totp: bool
+) -> None:
+    with pytest.raises(ValidationError, match="dashboard password login requires staging"):
+        Settings(
+            environment=environment,
+            auth_enabled=enabled,
+            auth_require_totp=require_totp,
+            auth_dashboard_password_owner_id=uuid4(),
+        )
 
 
 def test_production_requires_migrations() -> None:

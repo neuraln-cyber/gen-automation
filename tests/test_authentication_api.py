@@ -5,6 +5,7 @@ import hmac
 import struct
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID, uuid4
 
 import pytest
 from argon2 import PasswordHasher, Type
@@ -73,7 +74,13 @@ def _totp_code(secret: str, unix_time: int) -> str:
     return f"{value % 1_000_000:06d}"
 
 
-async def _prepare_owner(settings: Settings) -> str:
+async def _prepare_owner(
+    settings: Settings,
+    *,
+    user_id: UUID | None = None,
+    role: AdminRole = AdminRole.OWNER,
+    username: str = "owner@example.test",
+) -> str:
     database = Database(settings.database_url)
     try:
         await database.create_schema()
@@ -81,10 +88,11 @@ async def _prepare_owner(settings: Settings) -> str:
         now = datetime.now(UTC)
         async with database.sessions() as session:
             user = AdminUser(
-                username_normalized="owner@example.test",
+                id=user_id or uuid4(),
+                username_normalized=username,
                 display_name="Owner",
                 password_hash=_password_manager().hash(PASSWORD),
-                role=AdminRole.OWNER,
+                role=role,
                 is_active=True,
                 failed_login_count=0,
                 password_changed_at=now,
@@ -409,6 +417,120 @@ def test_browser_login_failure_is_generic_and_never_reflects_credentials(
     assert "location" not in failed.headers
     assert "no-store" in failed.headers["cache-control"]
     assert "script-src 'none'" in failed.headers["content-security-policy"]
+
+
+@pytest.mark.parametrize("blank_field", [False, True])
+def test_staging_owner_can_sign_in_without_code_but_must_step_up(
+    tmp_path: Path,
+    blank_field: bool,
+) -> None:
+    owner_id = uuid4()
+    settings = _settings(tmp_path / "owner.db").model_copy(
+        update={"auth_dashboard_password_owner_id": owner_id},
+    )
+    secret = asyncio.run(_prepare_owner(settings, user_id=owner_id))
+    credentials = {"username": "owner@example.test", "password": PASSWORD}
+    origin = {"Origin": ORIGIN}
+    with TestClient(create_app(settings), base_url=ORIGIN, client=("192.0.2.74", 50000)) as client:
+        page = client.get("/login")
+        assert "<details><summary>Use an authenticator code" in page.text
+        code_field = page.text.split('name="totp_code"', 1)[1].split(">", 1)[0]
+        assert "required" not in code_field
+        assert (
+            client.post("/api/v1/auth/login", json=credentials, headers=origin).status_code == 401
+        )
+        form = credentials | ({"totp_code": ""} if blank_field else {})
+        assert client.post("/login", data=form, follow_redirects=False).status_code == 403
+        assert (
+            client.post("/login", data=form, headers=origin, follow_redirects=False).status_code
+            == 303
+        )
+        assert client.get("/dashboard").status_code == 200
+        assert client.get("/api/v1/auth/session").json()["mfa_verified"] is False
+        csrf = client.cookies.get(settings.auth_csrf_cookie_name)
+        assert csrf is not None
+        headers = origin | {"X-CSRF-Token": csrf}
+        invitation = {
+            "username": "test-reviewer",
+            "display_name": "Test Reviewer",
+            "role": "reviewer",
+        }
+        path = "/api/v1/auth/admin-enrollments/invitations"
+        assert client.post(path, json=invitation, headers=origin).status_code == 403
+        first = client.post(path, json=invitation, headers=headers)
+        assert (
+            first.status_code == 401 and first.json()["detail"] == "recent authentication required"
+        )
+        assert (
+            client.post(
+                "/api/v1/auth/reauthenticate", json={"password": PASSWORD}, headers=headers
+            ).status_code
+            == 401
+        )
+        challenge = {
+            "password": PASSWORD,
+            "totp_code": _totp_code(secret, int(datetime.now(UTC).timestamp())),
+        }
+        assert (
+            client.post("/api/v1/auth/reauthenticate", json=challenge, headers=headers).status_code
+            == 200
+        )
+        assert client.get("/api/v1/auth/session").json()["mfa_verified"] is True
+        assert client.post(path, json=invitation, headers=headers).status_code == 201
+
+
+@pytest.mark.parametrize(
+    "case", ["other_owner", "reviewer", "wrong_password", "incorrect_code", "malformed_code"]
+)
+def test_staging_dashboard_password_policy_does_not_expand_other_access(
+    tmp_path: Path, case: str
+) -> None:
+    owner_id = uuid4()
+    settings = _settings(tmp_path / "scoped.db").model_copy(
+        update={"auth_dashboard_password_owner_id": owner_id}
+    )
+    if case == "reviewer":
+        asyncio.run(_prepare_owner(settings, username="bootstrap-owner@example.test"))
+    secret = asyncio.run(
+        _prepare_owner(
+            settings,
+            user_id=uuid4() if case == "other_owner" else owner_id,
+            role=AdminRole.REVIEWER if case == "reviewer" else AdminRole.OWNER,
+        )
+    )
+    form = {
+        "username": "owner@example.test",
+        "password": "not-the-test-password" if case == "wrong_password" else PASSWORD,
+    }
+    if case == "incorrect_code":
+        counter_time = int(datetime.now(UTC).timestamp())
+        valid = {_totp_code(secret, counter_time + offset * 30) for offset in range(-2, 3)}
+        form["totp_code"] = next(f"{i:06d}" for i in range(10) if f"{i:06d}" not in valid)
+    if case == "malformed_code":
+        form["totp_code"] = "12"
+    with TestClient(create_app(settings), base_url=ORIGIN, client=("192.0.2.75", 50000)) as client:
+        result = client.post(
+            "/login", data=form, headers={"Origin": ORIGIN}, follow_redirects=False
+        )
+        assert result.status_code == 401 and "set-cookie" not in result.headers
+
+
+def test_removing_owner_opt_in_invalidates_password_only_session(tmp_path: Path) -> None:
+    owner_id = uuid4()
+    original = _settings(tmp_path / "rollback.db")
+    settings = original.model_copy(update={"auth_dashboard_password_owner_id": owner_id})
+    asyncio.run(_prepare_owner(settings, user_id=owner_id))
+    with TestClient(create_app(settings), base_url=ORIGIN, client=("192.0.2.76", 50000)) as client:
+        form = {"username": "owner@example.test", "password": PASSWORD}
+        assert (
+            client.post(
+                "/login", data=form, headers={"Origin": ORIGIN}, follow_redirects=False
+            ).status_code
+            == 303
+        )
+        cookies = dict(client.cookies)
+    with TestClient(create_app(original), base_url=ORIGIN, cookies=cookies) as client:
+        assert client.get("/api/v1/auth/session").status_code == 401
 
 
 def test_browser_login_enforces_origin_form_content_type_and_client_ip(

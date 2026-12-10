@@ -244,6 +244,23 @@ jobs:
       # Unlike the split image-worker base, the video image inherits the full
       # upstream CUDA layer. Have the daemon register its immutable layers
       # before BuildKit exports the new layers into that same image store.
+      - name: Reserve swap for the disposable runner's CUDA layer export
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The daemon exports on the runner host, not inside a build stage.
+          # Two hosted VMs exhausted RAM and their small default swap at this point.
+          if (( $(awk '/^SwapTotal:/ {print $2}' /proc/meminfo) < 16 * 1024 * 1024 )); then
+            (( $(df -Pk /var/tmp | awk 'END {print $4}') >= 48 * 1024 * 1024 ))
+            swap_file="$(sudo mktemp /var/tmp/gen-automation-ci-swap.XXXXXXXX)"
+            sudo chmod 0600 "$swap_file"
+            sudo fallocate --length 16G "$swap_file"
+            sudo mkswap "$swap_file" >/dev/null
+            sudo swapon "$swap_file"
+          fi
+          (( $(awk '/^SwapTotal:/ {print $2}' /proc/meminfo) >= 16 * 1024 * 1024 - 4 ))
+          free -m
+          # The swap is local to this ephemeral VM; no deployed service uses it.
       - name: Seed the local immutable I2V runtime layers
         id: i2v_base
         run: |
@@ -337,12 +354,25 @@ jobs:
           free -m
           df -h /
           docker system df
+      - name: Fetch private MEGAcmd input for trusted builds
+        id: mega-cache
+        if: >-
+          github.event_name == 'push' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+           github.actor != 'dependabot[bot]')
+        uses: ./.github/actions/fetch-megacmd
+        with:
+          ssh-key: ${{ secrets.MEGACMD_CACHE_READ_KEY }}
       - name: Build MEGA-enabled control-plane image
-        run: >-
-          docker build
-          --file Dockerfile.mega
-          --tag gen-automation-control-plane-mega:test
-          .
+        env:
+          CACHE_FETCHED: ${{ steps.mega-cache.outcome }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$CACHE_FETCHED" == success ]]; then
+            args+=(--build-context "megacmd-input=$RUNNER_TEMP/megacmd-build-input")
+          fi
+          docker build "${args[@]}" --file Dockerfile.mega --tag gen-automation-control-plane-mega:test .
       - name: Generate MEGA-enabled control-plane image SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:

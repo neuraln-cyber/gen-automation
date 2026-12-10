@@ -81,6 +81,7 @@ async def browser_login_submit(
             client_context=client_context,
             user_agent=request.headers.get("user-agent"),
             correlation_id=getattr(request.state, "request_id", "unavailable"),
+            browser_form=True,
         )
     except (AuthenticationFailedError, BrowserLoginFormError):
         return _login_page(
@@ -103,7 +104,7 @@ async def browser_login_submit(
     return response
 
 
-async def _read_login_form(request: Request) -> tuple[str, str, str]:
+async def _read_login_form(request: Request) -> tuple[str, str, str | None]:
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > _MAX_FORM_BODY_BYTES:
@@ -121,17 +122,24 @@ async def _read_login_form(request: Request) -> tuple[str, str, str]:
         )
     except (UnicodeDecodeError, ValueError):
         raise BrowserLoginFormError("browser login form is invalid") from None
-    if set(parsed) != _FORM_FIELDS or any(len(parsed[field]) != 1 for field in _FORM_FIELDS):
+    settings: Settings = request.app.state.settings
+    optional_code = settings.auth_dashboard_password_owner_id is not None
+    fields = frozenset(parsed)
+    if (
+        fields != _FORM_FIELDS and not (optional_code and fields == {"username", "password"})
+    ) or any(len(values) != 1 for values in parsed.values()):
         raise BrowserLoginFormError("browser login form is invalid")
     username = parsed["username"][0]
     password = parsed["password"][0]
-    totp_code = parsed["totp_code"][0]
+    totp_code = parsed.get("totp_code", [""])[0] or None
     if (
         not 1 <= len(username) <= 200
         or not 1 <= len(password) <= 1024
-        or len(totp_code) != 6
-        or not totp_code.isascii()
-        or not totp_code.isdecimal()
+        or (totp_code is None and not optional_code)
+        or (
+            totp_code is not None
+            and (len(totp_code) != 6 or not totp_code.isascii() or not totp_code.isdecimal())
+        )
     ):
         raise BrowserLoginFormError("browser login form is invalid")
     return username, password, totp_code
@@ -149,6 +157,8 @@ def _login_page(
         context={
             "page_title": "Operator sign in",
             "failed": failed,
+            "optional_code": request.app.state.settings.auth_dashboard_password_owner_id
+            is not None,
         },
         status_code=status_code,
     )

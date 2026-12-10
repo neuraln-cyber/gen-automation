@@ -74,10 +74,10 @@
   <body>
     <main>
       <h1>Operator sign in</h1>
-      <p>Use your administrative account and current authenticator code.</p>
+      <p>{% if optional_code %}Enter your username and password.{% else %}Use your administrative account and current authenticator code.{% endif %}</p>
       {% if failed %}
         <p class="error" role="alert">
-          Sign-in failed. Check your credentials and verification code.
+          Sign-in failed. Check your credentials{% if not optional_code %} and verification code{% endif %}.
         </p>
       {% endif %}
       <form method="post" action="/login" accept-charset="UTF-8">
@@ -105,6 +105,7 @@
             required
           >
         </div>
+        {% if optional_code %}<details><summary>Use an authenticator code</summary>{% endif %}
         <div>
           <label for="totp_code">Verification code</label>
           <input
@@ -117,10 +118,11 @@
             maxlength="6"
             autocomplete="one-time-code"
             aria-describedby="totp-hint"
-            required
+            {% if not optional_code %}required{% endif %}
           >
           <p class="hint" id="totp-hint">Enter the six-digit code from your authenticator.</p>
         </div>
+        {% if optional_code %}</details>{% endif %}
         <button type="submit">Sign in</button>
       </form>
     </main>
