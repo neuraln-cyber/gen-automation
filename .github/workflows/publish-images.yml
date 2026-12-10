@@ -68,7 +68,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          secret-files: ${{ matrix.component == 'control-plane-mega' && 'megacmd_package=.megacmd-build-cache/megacmd_2.7.1-1.1_amd64.deb' || '' }}
+          secret-files: ${{ matrix.component == 'control-plane-mega' && 'megacmd_package=artifacts/megacmd-build-cache/megacmd_2.7.1-1.1_amd64.deb' || '' }}
           platforms: linux/amd64
           push: true
           tags: ${{ env.IMAGE_NAME }}:sha-${{ env.SOURCE_SHA }}

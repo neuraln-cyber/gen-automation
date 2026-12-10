@@ -46,7 +46,8 @@ def test_private_cache_is_exact_read_only_and_outside_the_build_context() -> Non
     assert re.search(r"ref: [a-f0-9]{40}\n", action)
     assert "persist-credentials: false" in action and "ssh-strict: true" in action
     assert MEGACMD_SHA256 in action and "sha256sum --check --strict" in action
-    assert ".megacmd-build-cache" in (ROOT / ".dockerignore").read_text().splitlines()
+    assert "path: artifacts/megacmd-build-cache" in action
+    assert "artifacts" in (ROOT / ".dockerignore").read_text().splitlines()
     assert "github.event.pull_request.head.repo.full_name == github.repository" in ci
     assert "github.actor != 'dependabot[bot]'" in ci
     assert "if: matrix.component == 'control-plane-mega'" in publish

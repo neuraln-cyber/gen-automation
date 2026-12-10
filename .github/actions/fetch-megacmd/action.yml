@@ -15,10 +15,10 @@ runs:
         ssh-key: ${{ inputs.ssh-key }}
         ssh-strict: true
         persist-credentials: false
-        path: .megacmd-build-cache
+        path: artifacts/megacmd-build-cache
     - name: Verify the remote package bytes
       shell: bash
-      working-directory: .megacmd-build-cache
+      working-directory: artifacts/megacmd-build-cache
       run: |
         set -euo pipefail
         test "$(git rev-parse HEAD)" = 4e838f3f2ddf9c4f896d76219c542368edae98f6
