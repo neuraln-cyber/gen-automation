@@ -26,3 +26,6 @@ runs:
         test -f "$package" && test ! -L "$package"
         test "$(stat --format=%s "$package")" = 21433888
         printf '%s  %s\n' c5eac2e35031701bee220d0d95e9be87cef15d86fd525e0fadb668e11e3162bc "$package" | sha256sum --check --strict -
+        # The named build context contains exactly the .deb, never the private Git checkout.
+        mkdir -m 0700 "$RUNNER_TEMP/megacmd-build-input"
+        install -m 0444 "$package" "$RUNNER_TEMP/megacmd-build-input/megacmd.deb"

@@ -68,7 +68,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          secret-files: ${{ matrix.component == 'control-plane-mega' && 'megacmd_package=artifacts/megacmd-build-cache/megacmd_2.7.1-1.1_amd64.deb' || '' }}
+          build-contexts: ${{ matrix.component == 'control-plane-mega' && format('megacmd-input={0}/megacmd-build-input', runner.temp) || '' }}
           platforms: linux/amd64
           push: true
           tags: ${{ env.IMAGE_NAME }}:sha-${{ env.SOURCE_SHA }}
@@ -76,7 +76,7 @@ jobs:
             org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=${{ matrix.component }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=${{ matrix.component == 'control-plane-mega' && 'min' || 'max' }},scope=${{ matrix.component }}
           provenance: mode=max
           sbom: true
       - name: Attest the registry digest

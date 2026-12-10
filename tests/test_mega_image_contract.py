@@ -55,7 +55,12 @@ def test_private_cache_is_exact_read_only_and_outside_the_build_context() -> Non
         assert workflow.count("secrets.MEGACMD_CACHE_READ_KEY") == 1
         assert "uses: ./.github/actions/fetch-megacmd" in workflow
     dockerfile = DOCKERFILE_PATH.read_text(encoding="utf-8")
-    assert "type=secret,id=megacmd_package,target=/run/secrets/megacmd.deb" in dockerfile
+    assert "FROM scratch AS megacmd-input" in dockerfile
+    assert "type=bind,from=megacmd-input,target=/run/megacmd-input,ro" in dockerfile
+    assert '--build-context "megacmd-input=$RUNNER_TEMP/megacmd-build-input"' in ci
+    assert "build-contexts:" in publish and "runner.temp" in publish
+    assert "matrix.component == 'control-plane-mega' && 'min' || 'max'" in publish
+    assert 'install -m 0444 "$package" "$RUNNER_TEMP/megacmd-build-input/megacmd.deb"' in action
     assert "MEGACMD_CACHE_READ_KEY" not in dockerfile
     # Both cache and network branches must converge on the same checks before installing.
     verified = dockerfile.split('"${MEGACMD_DEB_URL}"; fi', 1)[1]

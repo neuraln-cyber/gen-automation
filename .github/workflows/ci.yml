@@ -348,7 +348,7 @@ jobs:
           set -euo pipefail
           args=()
           if [[ "$CACHE_FETCHED" == success ]]; then
-            args+=(--secret id=megacmd_package,src=artifacts/megacmd-build-cache/megacmd_2.7.1-1.1_amd64.deb)
+            args+=(--build-context "megacmd-input=$RUNNER_TEMP/megacmd-build-input")
           fi
           docker build "${args[@]}" --file Dockerfile.mega --tag gen-automation-control-plane-mega:test .
       - name: Generate MEGA-enabled control-plane image SBOM
