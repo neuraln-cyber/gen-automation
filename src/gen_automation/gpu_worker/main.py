@@ -83,6 +83,10 @@ _SAFE_CHILD_ENVIRONMENT_PREFIXES = (
     "NUMEXPR_",
 )
 _FIXED_CHILD_ENVIRONMENT = {
+    # Ultralytics 8.4.110 sets this in its detector constructor. Torch 2.11
+    # re-reads the size even for cached cuBLAS workspaces: it must already
+    # match before Comfy's first CUDA operation, including after a child reset.
+    "CUBLAS_WORKSPACE_CONFIG": ":4096:8",
     "DO_NOT_TRACK": "1",
     "HF_HUB_DISABLE_TELEMETRY": "1",
     "HF_HUB_OFFLINE": "1",

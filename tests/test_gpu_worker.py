@@ -900,6 +900,8 @@ def test_progressive_retry_resumes_acknowledged_outputs_and_rejects_conflict(
             if failure_stage == "execution" and output_index == 1 and not failed_once:
                 failed_once = True
                 raise RuntimeError("private execution detail")
+            if exact_zero and len(executed_indices) == 1:
+                return [_output_for_content(_solid_image_bytes((0, 0, 0)))]
             return super().execute(workflow)
 
     class FailingUploader(FakeUploader):
@@ -922,9 +924,8 @@ def test_progressive_retry_resumes_acknowledged_outputs_and_rejects_conflict(
         request, body = _signed_referenced_request(request["payload"])
         conflict, conflict_body = _signed_referenced_request(conflict["payload"])
         payload_downloader = FakePayloadDownloader(body=body)
-    output = _output_for_content(_solid_image_bytes((0, 0, 0))) if exact_zero else _output()
     client, executor, uploader = _client(
-        executor=FailingExecutor(outputs=[output]),
+        executor=FailingExecutor(),
         uploader=FailingUploader(),
         payload_downloader=payload_downloader,
     )
@@ -943,7 +944,7 @@ def test_progressive_retry_resumes_acknowledged_outputs_and_rejects_conflict(
     assert rejected.status_code == 409
     assert resumed.status_code == replayed.status_code == 200
     assert resumed.json() == replayed.json()
-    assert executed_indices == [0, 1, 1, 2]
+    assert executed_indices == ([0, 0, 1, 1, 2] if exact_zero else [0, 1, 1, 2])
     assert [upload.grant.output_index for upload in uploader.uploads] == [0, 1, 2]
     assert [output["output_index"] for output in resumed.json()["outputs"]] == [0, 1, 2]
     assert len(executor.reset_workflows) == int(exact_zero)
@@ -1017,9 +1018,15 @@ def test_legacy_retry_does_not_reupload_acknowledged_outputs(exact_zero: bool) -
                 raise WorkerUploadError("upload failed")
             await super().upload(grant=grant, content=content, media_type=media_type)
 
-    first_output = _output_for_content(_solid_image_bytes((0, 0, 0))) if exact_zero else _output(0)
+    class RecoveringExecutor(FakeExecutor):
+        def execute(self, workflow: dict[str, object]) -> object:
+            outputs = super().execute(workflow)
+            if exact_zero and len(self.workflows) == 1:
+                return [_output(0), _output_for_content(_solid_image_bytes((0, 0, 0)), 1)]
+            return outputs
+
     client, executor, uploader = _client(
-        executor=FakeExecutor(outputs=[first_output, _output(1)]),
+        executor=RecoveringExecutor(outputs=[_output(0), _output(1)]),
         uploader=FailingUploader(),
     )
     request = _signed_request(uploads=2)
@@ -1028,9 +1035,9 @@ def test_legacy_retry_does_not_reupload_acknowledged_outputs(exact_zero: bool) -
         assert client.post("/jobs/generate", json=request).status_code == 200
 
     # Legacy graphs cannot skip computation, but successful uploads are retained.
-    assert len(executor.workflows) == 2
+    assert len(executor.workflows) == 2 + int(exact_zero)
     assert [upload.grant.output_index for upload in uploader.uploads] == [0, 1]
-    # A zero output uploaded before the failure still gets its one bounded reset.
+    assert all(upload.content == _image_bytes() for upload in uploader.uploads)
     assert len(executor.reset_workflows) == int(exact_zero)
 
 
@@ -1313,7 +1320,7 @@ def test_near_black_output_is_uploaded_for_human_review_and_worker_keeps_serving
 
 
 @pytest.mark.parametrize("reset_error", [None, RuntimeError("private reset detail")])
-def test_exact_zero_output_is_uploaded_and_requests_one_nonfatal_cache_reset(
+def test_persistent_exact_zero_returns_cached_failure_without_upload(
     reset_error: Exception | None,
 ) -> None:
     executor = FakeExecutor(
@@ -1329,16 +1336,24 @@ def test_exact_zero_output_is_uploaded_and_requests_one_nonfatal_cache_reset(
         replayed = client.post("/jobs/generate", json=signed_request)
 
     assert response.status_code == 200
-    assert response.json()["status"] == "succeeded"
+    assert response.json()["status"] == "failed"
+    assert response.json()["code"] == "near_black_output"
+    assert response.json()["failed_output_index"] == 0
+    assert response.json()["outputs"] == []
     assert replayed.json() == response.json()
-    assert len(uploader.uploads) == 1
-    assert len(executor.workflows) == 1
-    assert executor.reset_workflows == executor.workflows
+    assert not uploader.uploads
+    assert len(executor.workflows) == (2 if reset_error is None else 1)
+    assert executor.reset_workflows == [executor.workflows[0]]
 
 
 def test_dark_nonblank_output_is_accepted_without_restart() -> None:
     restart_event = asyncio.Event()
-    executor = FakeExecutor(outputs=[_output_for_content(_solid_image_bytes((5, 0, 0)))])
+    # Even just one non-zero channel at one edge pixel is not digital black.
+    im = Image.new("RGB", (37, 49), (0, 0, 0))
+    im.putpixel((36, 48), (0, 0, 1))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    executor = FakeExecutor(outputs=[_output_for_content(buf.getvalue())])
     uploader = FakeUploader()
     app = create_worker_app(
         settings=_settings(),
@@ -1357,7 +1372,10 @@ def test_dark_nonblank_output_is_accepted_without_restart() -> None:
     assert len(uploader.uploads) == 1
 
 
-def test_progressive_job_uploads_near_black_output_for_human_review() -> None:
+@pytest.mark.parametrize("persistent", [False, True])
+def test_progressive_exact_zero_recovers_same_branch_or_returns_verified_prefix(
+    persistent: bool,
+) -> None:
     @dataclass
     class SequentialExecutor(FakeExecutor):
         generated_outputs: list[dict[str, object]] = field(default_factory=list)
@@ -1372,6 +1390,7 @@ def test_progressive_job_uploads_near_black_output_for_human_review() -> None:
         generated_outputs=[
             _output_for_content(_image_bytes()),
             _output_for_content(_solid_image_bytes((0, 0, 0))),
+            _output_for_content(_solid_image_bytes((0, 0, 0)) if persistent else _image_bytes()),
             _output_for_content(_image_bytes()),
         ]
     )
@@ -1387,15 +1406,45 @@ def test_progressive_job_uploads_near_black_output_for_human_review() -> None:
     )
 
     with TestClient(app) as client:
-        response = client.post("/jobs/generate", json=_sign_request(request))
+        signed = _sign_request(request)
+        response = client.post("/jobs/generate", json=signed)
+        assert client.post("/jobs/generate", json=signed).json() == response.json()
 
     assert response.status_code == 200
-    assert response.json()["status"] == "succeeded"
-    assert [output["output_index"] for output in response.json()["outputs"]] == [0, 1, 2]
+    expected = [0] if persistent else [0, 1, 2]
+    assert response.json()["status"] == ("failed" if persistent else "succeeded")
+    if persistent:
+        assert response.json()["failed_output_index"] == 1
+    assert [output["output_index"] for output in response.json()["outputs"]] == expected
     assert not restart_event.is_set()
-    assert len(executor.workflows) == 3
+    assert len(executor.workflows) == (3 if persistent else 4)
+    assert executor.workflows[1] == executor.workflows[2]
     assert executor.reset_workflows == [executor.workflows[1]]
-    assert [upload.grant.output_index for upload in uploader.uploads] == [0, 1, 2]
+    assert [upload.grant.output_index for upload in uploader.uploads] == expected
+    assert all(upload.content == _image_bytes() for upload in uploader.uploads)
+
+
+def test_second_blank_after_a_recovery_does_not_repeat_reset_or_consume_suffix() -> None:
+    sequence = iter([_solid_image_bytes((0, 0, 0)), _image_bytes(), _solid_image_bytes((0, 0, 0))])
+
+    class SequenceExecutor(FakeExecutor):
+        def execute(self, workflow: dict[str, object]) -> object:
+            self.workflows.append(workflow)
+            return [_output_for_content(next(sequence))]
+
+    client, executor, uploader = _client(executor=SequenceExecutor())
+    req = _unsigned_request(uploads=3)
+    req["payload"]["workflow"] = _progressive_workflow(3)
+    signed = _sign_request(req)
+    with client:
+        response = client.post("/jobs/generate", json=signed)
+        assert client.post("/jobs/generate", json=signed).json() == response.json()
+    assert response.json()["status"] == "failed"
+    assert response.json()["failed_output_index"] == 1
+    assert [entry["output_index"] for entry in response.json()["outputs"]] == [0]
+    assert executor.workflows[0] == executor.workflows[1]
+    assert len(executor.workflows) == 3 and len(executor.reset_workflows) == 1
+    assert [upload.content for upload in uploader.uploads] == [_image_bytes()]
 
 
 def test_executor_and_upload_failures_are_redacted(capsys: pytest.CaptureFixture[str]) -> None:

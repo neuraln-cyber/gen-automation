@@ -9,7 +9,7 @@ import math
 import re
 import sys
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -28,6 +28,7 @@ from gen_automation.gpu_worker.diagnostics import log_generation_failure
 from gen_automation.gpu_worker.models import (
     ComfyOutput,
     GenerateEnvelope,
+    GenerateFailureResponse,
     GeneratePayload,
     GenerateResponse,
     GenerateWorkerResponse,
@@ -79,7 +80,6 @@ class _AttemptProgress:
     signature: str
     uploaded: list[UploadedOutput] = field(default_factory=list)
     total_output_bytes: int = 0
-    exact_zero_output_indices: list[int] = field(default_factory=list)
     cache_reset_attempted: bool = False
     response: GenerateWorkerResponse | None = None
 
@@ -502,7 +502,9 @@ def create_worker_app(
             loop = asyncio.get_running_loop()
             grants_by_index = {grant.output_index: grant for grant in payload.uploads}
             uploaded_indices = {output.output_index for output in progress.uploaded}
-            for branch_output_index, workflow in progressive_workflows:
+            remaining = deque(progressive_workflows)
+            while remaining:
+                branch_output_index, workflow = remaining.popleft()
                 if branch_output_index is not None and branch_output_index in uploaded_indices:
                     continue
                 try:
@@ -579,6 +581,41 @@ def create_worker_app(
                             status_code=502,
                             detail="generation output invalid",
                         )
+                    if exact_zero:
+                        # Do not publish a blank as a master. Reset at most once per signed
+                        # attempt and rerender the same frozen workflow, including its seed.
+                        # On legacy batched re-execution the prefix is never uploaded twice.
+                        if not progress.cache_reset_attempted:
+                            progress.cache_reset_attempted = True
+                            try:
+                                await loop.run_in_executor(
+                                    execution_pool, executor.reset_model_and_node_cache, workflow
+                                )
+                            except Exception:
+                                reset_ok = False
+                            else:
+                                reset_ok = True
+                            # Do not log prompts, seeds, media, or exception messages.
+                            try:
+                                print(
+                                    f"Exact-zero output: output_index={output_index} "
+                                    f"cache_reset_ok={reset_ok}",
+                                    file=sys.stderr,
+                                    flush=True,
+                                )
+                            except OSError:
+                                pass
+                            if reset_ok:
+                                remaining.appendleft((branch_output_index, workflow))
+                                break
+                        failure = GenerateFailureResponse(
+                            job_id=payload.job_id,
+                            attempt_id=payload.attempt_id,
+                            failed_output_index=output_index,
+                            outputs=list(progress.uploaded),
+                        )
+                        progress.response = failure
+                        return failure
                     try:
                         await resolved_uploader.upload(
                             grant=grant,
@@ -612,35 +649,6 @@ def create_worker_app(
                         )
                     )
                     uploaded_indices.add(output_index)
-                    if exact_zero:
-                        progress.exact_zero_output_indices.append(output_index)
-
-                if progress.exact_zero_output_indices and not progress.cache_reset_attempted:
-                    progress.cache_reset_attempted = True
-                    try:
-                        await loop.run_in_executor(
-                            execution_pool,
-                            executor.reset_model_and_node_cache,
-                            workflow,
-                        )
-                    except Exception:
-                        print(
-                            "GPU worker exact-zero output observed: "
-                            f"attempt_id={payload.attempt_id} "
-                            f"output_indices={progress.exact_zero_output_indices} "
-                            "action=local_comfy_cache_reset_failed_continue",
-                            file=sys.stderr,
-                            flush=True,
-                        )
-                    else:
-                        print(
-                            "GPU worker exact-zero output observed: "
-                            f"attempt_id={payload.attempt_id} "
-                            f"output_indices={progress.exact_zero_output_indices} "
-                            "action=local_comfy_cache_reset_completed_continue",
-                            file=sys.stderr,
-                            flush=True,
-                        )
 
             response = GenerateResponse(
                 job_id=payload.job_id,

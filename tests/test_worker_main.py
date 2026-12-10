@@ -588,6 +588,18 @@ def test_build_comfy_environment_is_an_explicit_secret_deny_boundary() -> None:
     )
 
 
+@pytest.mark.parametrize("inherited", [None, ":16:8", ":4096:8"])
+def test_image_child_pins_detector_workspace_before_process_start(inherited: str | None) -> None:
+    source = {"PATH": os.environ.get("PATH", "")}
+    if inherited is not None:
+        source["CUBLAS_WORKSPACE_CONFIG"] = inherited
+    previous = source.copy()
+    child_env = build_comfy_environment(source)
+    assert child_env["CUBLAS_WORKSPACE_CONFIG"] == ":4096:8"
+    assert source == previous
+    assert "CUBLAS_WORKSPACE_CONFIG" not in build_queue_worker_environment(_settings(), source)
+
+
 def test_queue_worker_environment_exposes_only_provider_log_level() -> None:
     settings = _settings(salad_queue_worker_log_level="warn")
 
