@@ -5138,6 +5138,7 @@
       hires: safeFields(value.hires, ["enabled", "scale", "denoise", "upscale_method"]),
       detailer: safeFields(value.detailer, [
         "enabled",
+        "steps",
         "guide_size",
         "max_size",
         "denoise",

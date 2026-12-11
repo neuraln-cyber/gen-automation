@@ -136,9 +136,6 @@ class _ResolvedJobParameters:
             loras.append(value)
         selected_generation = generation or self.generation
         generation_binding = selected_generation.model_dump(mode="json")
-        generation_binding["detailer_steps"] = (
-            selected_generation.detailer_steps or selected_generation.steps
-        )
         generation_binding["clip_stop_at_layer"] = -selected_generation.clip_skip
         generation_binding["detailer_prompt"] = (
             selected_generation.detailer_prompt or selected_generation.prompt

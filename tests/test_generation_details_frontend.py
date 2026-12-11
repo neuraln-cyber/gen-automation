@@ -47,6 +47,11 @@ def test_generation_details_offer_forge_copy_reuse_and_clean_export_context() ->
     assert "ADetailer model: face_yolov8n.pt" in script
     assert "Lora hashes:" in script
     assert "displayValue(lora.sha256).slice(0, 12)" in script
+    detailer_allowlist = script.split("detailer: safeFields(value.detailer, [", 1)[1].split(
+        "])", 1
+    )[0]
+    assert '"steps"' in detailer_allowlist
+    assert 'fields.detailer_steps = String(details.detailer.steps ?? "");' in script
     assert "Use in new automation" in script
     assert "window.sessionStorage.setItem(" in script
     assert 'window.location.assign("/dashboard/new-set")' in script
