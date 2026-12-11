@@ -2113,6 +2113,12 @@ def test_generation_parameters_keep_single_mode_backward_compatible_and_guard_du
     assert legacy.composition_mode == "single"
     assert legacy.character_a_prompt == ""
     assert legacy.character_b_prompt == ""
+    assert "detailer_steps" not in legacy.model_dump(mode="json")
+    for invalid_steps in (0, 201, True, 2.5):
+        with pytest.raises(ValueError):
+            GenerationParameters.model_validate(
+                {**legacy.model_dump(), "detailer_steps": invalid_steps}
+            )
 
     with pytest.raises(ValueError, match="requires both character prompts"):
         GenerationParameters.model_validate(
@@ -2325,6 +2331,67 @@ async def test_anima_detailer_uses_split_runtime_artifacts_and_face_detector(
     assert workflow["14"]["inputs"]["negative"] == ["17", 0]
     assert workflow["15"]["inputs"]["images"] == ["14", 0]
     validate_approved_workflow(workflow, DEFAULT_APPROVED_WORKFLOW_NODE_CLASSES)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("progressive", [False, True])
+async def test_anima_separate_face_steps_change_only_the_face_node(
+    worker_input_context: WorkerInputContext,
+    progressive: bool,
+) -> None:
+    context = _anima_context(
+        worker_input_context, workflow_body=ANIMA_DETAILER_WORKFLOW_BODY, detector=True
+    )
+
+    async def render(steps: int | None):
+        parameters = dict(context.job_context.parameters)
+        generation = {**parameters["generation"], "steps": 30}
+        if steps is not None:
+            generation["detailer_steps"] = steps
+        parameters["generation"] = generation
+        if progressive:
+            parameters.update(
+                schema_version=2,
+                output_generations=[
+                    {**generation, "seed": 42 + i, "outputs_per_job": 1} for i in range(2)
+                ],
+                output_prompt_resolutions=[{"seed": 42}, {"seed": 43}],
+            )
+        job = replace(
+            context.job_context,
+            parameters=parameters,
+            parameters_sha256=canonical_sha256(parameters),
+        )
+        return GenerateEnvelope.model_validate(
+            await _build(replace(context, job_context=job)), strict=True
+        ).payload.workflow
+
+    legacy = await render(None)
+    optimized = await render(20)
+    face_nodes = [node for node in legacy.values() if node["class_type"] == "FaceDetailer"]
+    assert len(face_nodes) == (2 if progressive else 1)
+    for node in face_nodes:
+        assert node["inputs"]["steps"] == 30
+        node["inputs"]["steps"] = 20
+    assert legacy == optimized
+    assert any(
+        node["class_type"] == "KSampler" and node["inputs"]["steps"] == 30
+        for node in optimized.values()
+    )
+
+
+@pytest.mark.asyncio
+async def test_separate_face_steps_rejects_unreviewed_template(
+    worker_input_context: WorkerInputContext,
+) -> None:
+    context = _anima_context(worker_input_context)
+    parameters = dict(context.job_context.parameters)
+    parameters["generation"] = {**parameters["generation"], "detailer_steps": 20}
+    job = replace(
+        context.job_context, parameters=parameters, parameters_sha256=canonical_sha256(parameters)
+    )
+    with pytest.raises(WorkerInputError, match="separate face steps"):
+        await _build(replace(context, job_context=job))
 
 
 @pytest.mark.asyncio

@@ -36,6 +36,7 @@ _REQUIRED_FIELDS = frozenset(
 _OPTIONAL_FIELDS = frozenset({"keep_warm", "prompt_variables"})
 _EDITOR_FIELDS = frozenset(
     {
+        "detailer_steps",
         "subject_id",
         "subject_2_id",
         "composition_mode",
@@ -290,7 +291,7 @@ def _decode_variant_plan(
         raise _unprocessable("Variant queue must contain between 2 and 12 variants.")
     variants: list[ExperimentVariantSubmission] = []
     for index, item in enumerate(decoded):
-        if not isinstance(item, dict) or frozenset(item) not in {
+        if not isinstance(item, dict) or (frozenset(item) - {"detailer_steps"}) not in {
             _LEGACY_VARIANT_KEYS,
             _CONTROLLED_DUO_VARIANT_KEYS,
         }:
@@ -381,6 +382,9 @@ def _decode_variant_plan(
             detailer_guide_size=_whole(item["detailer_guide_size"], label="Guide size"),
             detailer_max_size=_whole(item["detailer_max_size"], label="Detailer max size"),
             detailer_denoise=_number(item["detailer_denoise"], label="Detailer denoise"),
+            detailer_steps=_whole(item["detailer_steps"], label="Face detailer steps")
+            if item.get("detailer_steps") is not None
+            else None,
             detailer_bbox_threshold=_number(
                 item["detailer_bbox_threshold"], label="Face threshold"
             ),

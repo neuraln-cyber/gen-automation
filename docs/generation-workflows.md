@@ -107,6 +107,21 @@ the closest available control to ADetailer's mask blur. A blank detailer prompt
 inherits its corresponding main prompt, preserving the previous profile
 behavior while allowing either conditioning to be overridden independently.
 
+### Anima: faster sets without changing the base sampler
+
+In New Set or Experiment Lab, choose the reviewed **Anima base + face detailer** workflow.
+**Face detailer steps** defaults to **Match main steps** (leave it blank). For a comparison
+try **30 main / 20 face** with the same seed. Only the detected faces get fewer refinement
+steps; the base image still gets all 30. This can trade face detail for time. Existing sets,
+saved seeds, and older presets keep their original behavior. Other templates do not accept
+this override.
+
+For progressive multi-image jobs the worker can upload a checked image while the same
+GPU renders the next one. Only one transfer is in flight; the next image is checked
+before it can upload. Upload order, black-image checks, byte limits and retry acknowledgments
+are unchanged. Single-image and legacy batch jobs do not use lookahead. The time saved depends
+on how much upload time overlaps rendering; this is not a reduction in sampler steps.
+
 ## Hires + face detailer profile
 
 `workflows/illustrious-sdxl-hires-detailer-v1.json` runs the same two hires

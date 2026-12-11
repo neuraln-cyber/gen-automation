@@ -658,6 +658,7 @@
                     data-model-family="{{ workflow.model_family.value }}"
                     data-upscaler-enabled="{{ 'true' if workflow.has_hires_pass else 'false' }}"
                     data-detailer-enabled="{{ 'true' if workflow.has_face_detailer else 'false' }}"
+                    data-detailer-steps="{{ 'true' if workflow.supports_detailer_steps else 'false' }}"
                     data-regional-prompting="{{ 'true' if workflow.has_regional_prompting else 'false' }}"
                     data-duo-contract-v2="{{ 'true' if workflow.supports_controlled_duo_v2|default(false) else 'false' }}"
                     data-trio-contract-v1="{{ 'true' if workflow.supports_controlled_trio_v1|default(false) else 'false' }}"
@@ -903,6 +904,10 @@
               <label>
                 Face maximum size
                 <input type="number" name="detailer_max_size" value="{{ form_values['detailer_max_size'] }}" min="512" max="4096" step="64" required>
+              </label>
+              <label data-face-steps-field>Face detailer steps
+                <input type="number" name="detailer_steps" value="{{ form_values.get('detailer_steps', '') }}" min="1" max="200" step="1" placeholder="Match main steps">
+                <small>Leave blank to match the main sampler. Fewer steps may reduce face detail.</small>
               </label>
               <label>
                 Face denoise

@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from gen_automation.domain.deliverability import MAX_ACCEPTED_IMAGES_PER_RELEASE
+from gen_automation.domain.detailer_steps import ANIMA_DETAILER_STEPS_SHA256
 from gen_automation.domain.release_spec import ReleaseCreate, ReleaseSpecification
 from tests.factories import valid_release_payload
 
@@ -39,6 +40,32 @@ def test_release_full_set_is_bounded_by_patreon_package_capacity() -> None:
         match=rf"less than or equal to {MAX_ACCEPTED_IMAGES_PER_RELEASE}",
     ):
         ReleaseCreate.model_validate(payload)
+
+
+@pytest.mark.parametrize("batch_only", [False, True])
+def test_direct_release_validates_optional_face_steps_before_queuing(batch_only: bool) -> None:
+    payload = valid_release_payload()
+    spec = payload["specification"]
+    generation = spec["generation"]
+    if batch_only:
+        spec["schema_version"] = 2
+        spec["generation_batches"] = [
+            {"name": "First", "image_count": 4, "generation": generation},
+            {
+                "name": "Second",
+                "image_count": 8,
+                "generation": {**generation, "detailer_steps": 20},
+            },
+        ]
+    else:
+        generation["detailer_steps"] = 20
+    with pytest.raises(ValidationError, match="separate face steps"):
+        ReleaseCreate.model_validate(payload)
+    spec["workflow"]["sha256"] = ANIMA_DETAILER_STEPS_SHA256
+    result = ReleaseCreate.model_validate(payload).specification
+    assert (
+        result.generation_batches[-1].generation if batch_only else result.generation
+    ).detailer_steps == 20
 
 
 def test_generation_dimensions_accept_latent_multiples_of_eight() -> None:

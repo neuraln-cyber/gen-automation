@@ -556,6 +556,7 @@ def _response_payload(
             "guide_size": generation.detailer_guide_size,
             "max_size": generation.detailer_max_size,
             "denoise": generation.detailer_denoise,
+            "steps": generation.detailer_steps,
             "bbox_threshold": generation.detailer_bbox_threshold,
             "bbox_dilation": generation.detailer_bbox_dilation,
             "bbox_crop_factor": generation.detailer_bbox_crop_factor,

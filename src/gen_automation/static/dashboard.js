@@ -137,6 +137,7 @@
     "detailer_guide_size",
     "detailer_max_size",
     "detailer_denoise",
+    "detailer_steps",
     "detailer_bbox_threshold",
     "detailer_bbox_dilation",
     "detailer_bbox_crop_factor",
@@ -683,7 +684,8 @@
     AUTOMATION_PRESET_FIELDS.forEach((name) => {
       if (matchedSelects.has(name)) return;
       // Older presets must not keep variables from the previously selected set.
-      const value = name === "prompt_variables" ? (fields[name] ?? "{}") : fields[name];
+      const value = name === "prompt_variables" ? (fields[name] ?? "{}")
+        : name === "detailer_steps" ? (fields[name] ?? "") : fields[name];
       const control = namedControl(form, name);
       if (typeof value !== "string") return;
       if (!(control instanceof HTMLInputElement)
@@ -5136,6 +5138,7 @@
       hires: safeFields(value.hires, ["enabled", "scale", "denoise", "upscale_method"]),
       detailer: safeFields(value.detailer, [
         "enabled",
+        "steps",
         "guide_size",
         "max_size",
         "denoise",
@@ -5386,6 +5389,7 @@
         `ADetailer dilate erode: ${displayValue(details.detailer.bbox_dilation)}`,
         `ADetailer mask blur: ${displayValue(details.detailer.feather)}`,
         `ADetailer denoising strength: ${displayValue(details.detailer.denoise)}`,
+        ...(details.detailer.steps != null ? [`ADetailer steps: ${details.detailer.steps}`] : []),
       );
     }
     const loras = details.loras.map((lora) => (
@@ -5458,6 +5462,7 @@
     assign("detailer_guide_size", details.detailer.guide_size);
     assign("detailer_max_size", details.detailer.max_size);
     assign("detailer_denoise", details.detailer.denoise);
+    fields.detailer_steps = String(details.detailer.steps ?? "");
     assign("detailer_bbox_threshold", details.detailer.bbox_threshold);
     assign("detailer_bbox_dilation", details.detailer.bbox_dilation);
     assign("detailer_bbox_crop_factor", details.detailer.bbox_crop_factor);
@@ -5685,6 +5690,7 @@
         ["Detailer guide size", details.detailer.guide_size],
         ["Detailer max size", details.detailer.max_size],
         ["Detailer denoise", details.detailer.denoise],
+        ["Face detailer steps", details.detailer.steps ?? "Match main steps"],
         ["BBox threshold", details.detailer.bbox_threshold],
         ["BBox dilation", details.detailer.bbox_dilation],
         ["BBox crop factor", details.detailer.bbox_crop_factor],
@@ -7429,6 +7435,7 @@
       "steps", "sampler", "scheduler", "clip_skip", "hires_scale", "hires_denoise",
       "hires_upscale_method", "detailer_guide_size", "detailer_max_size",
       "detailer_denoise", "detailer_bbox_threshold", "detailer_bbox_dilation",
+      "detailer_steps",
       "detailer_bbox_crop_factor", "detailer_feather",
     ];
     let variants = [];
@@ -7462,7 +7469,11 @@
       const result = { label: labelInput.value.trim() };
       profileNames.forEach((name) => {
         const raw = formValue(name);
-        result[name] = numericNames.has(name) ? Number(raw) : raw;
+        if (name === "detailer_steps") {
+          result[name] = raw && !namedControl(form, name)?.disabled ? Number(raw) : null;
+        } else {
+          result[name] = numericNames.has(name) ? Number(raw) : raw;
+        }
       });
       if (result.composition_mode !== "duo" || result.duo_contract_version !== 2) {
         result.duo_contract_version = 1;
@@ -7514,6 +7525,9 @@
       && variant.checkpoint_id.length > 0
       && variant.workflow_id.length > 0
       && compositionValid
+      && (variant.detailer_steps == null || (workflowOption?.dataset.detailerSteps === "true"
+        && Number.isInteger(variant.detailer_steps) && variant.detailer_steps >= 1
+        && variant.detailer_steps <= 200))
       && profileNames.filter((name) => numericNames.has(name)).every(
         (name) => Number.isFinite(Number(variant[name] ?? profileDefaults[name])),
       )
@@ -7589,7 +7603,8 @@
         diffs.push(`${variant.width}×${variant.height}`);
       }
       if (variant.detailer_prompt !== baseline.detailer_prompt
-          || variant.detailer_denoise !== baseline.detailer_denoise) diffs.push("Face detailer");
+          || variant.detailer_denoise !== baseline.detailer_denoise
+          || (variant.detailer_steps ?? null) !== (baseline.detailer_steps ?? null)) diffs.push("Face detailer");
       if (variant.hires_scale !== baseline.hires_scale
           || variant.hires_denoise !== baseline.hires_denoise) diffs.push("Hires settings");
       return diffs.length ? diffs : ["Same settings as A"];
@@ -9246,6 +9261,18 @@
   initializeAutomationBuilder();
   initializePromptWildcardPickers();
   initializeWorkflowRefinement();
+  document.querySelectorAll("[data-face-steps-field]").forEach((label) => {
+    const field = label.querySelector("input");
+    const workflow = field?.form?.elements.namedItem("workflow_id");
+    if (!field || !(workflow instanceof HTMLSelectElement)) return;
+    const sync = () => {
+      field.disabled = workflow.selectedOptions[0]?.dataset.detailerSteps !== "true";
+      label.hidden = field.disabled;
+    };
+    workflow.addEventListener("change", sync);
+    field.form.addEventListener("gen-automation:profile-changed", sync);
+    sync();
+  });
   initializeControlledDuoBuilders();
   initializeImageSettingsSummary();
   initializeAutomationPresets();

@@ -14,7 +14,7 @@ from PIL import Image
 from pydantic import ValidationError
 
 from gen_automation.domain.signing import derive_public_key, encode_base64url
-from gen_automation.gpu_worker.app import create_worker_app
+from gen_automation.gpu_worker.app import _overlap_one, create_worker_app
 from gen_automation.gpu_worker.models import (
     GenerateEnvelope,
     GenerateFailureResponse,
@@ -948,6 +948,84 @@ def test_progressive_retry_resumes_acknowledged_outputs_and_rejects_conflict(
     assert [upload.grant.output_index for upload in uploader.uploads] == [0, 1, 2]
     assert [output["output_index"] for output in resumed.json()["outputs"]] == [0, 1, 2]
     assert len(executor.reset_workflows) == int(exact_zero)
+
+
+@pytest.mark.parametrize("failure", ["none", "late_upload", "lookahead_render"])
+def test_progressive_overlaps_only_one_render_and_preserves_order_on_failure(failure: str) -> None:
+    uploading = threading.Event()
+    next_render = threading.Event()
+    executions: list[int] = []
+
+    class Executor(FakeExecutor):
+        def execute(self, workflow: dict[str, object]) -> object:
+            index = int(next(iter(workflow)).split("-")[1])
+            executions.append(index)
+            if index == 1 and not next_render.is_set():
+                assert uploading.is_set()
+                next_render.set()
+                if failure == "lookahead_render":
+                    raise RuntimeError("deliberate test failure")
+            return super().execute(workflow)
+
+    class Uploader(FakeUploader):
+        async def upload(self, *, grant: UploadGrant, content: bytes, media_type: str) -> None:
+            if grant.output_index == 0 and not uploading.is_set():
+                uploading.set()
+                assert await asyncio.to_thread(next_render.wait, 5)
+                assert executions == [0, 1]
+                if failure == "late_upload":
+                    raise WorkerUploadError("deliberate test failure")
+            await super().upload(grant=grant, content=content, media_type=media_type)
+
+    client, _, uploader = _client(executor=Executor(), uploader=Uploader())
+    request = _unsigned_request(uploads=3)
+    request["payload"]["workflow"] = _progressive_workflow(3)
+    request = _sign_request(request)
+    with client:
+        response = client.post("/jobs/generate", json=request)
+        if failure != "none":
+            assert response.status_code == 502
+            assert executions == [0, 1]
+            assert [u.grant.output_index for u in uploader.uploads] == (
+                [0] if failure == "lookahead_render" else []
+            )
+            response = client.post("/jobs/generate", json=request)
+        assert response.status_code == 200
+        assert [o["output_index"] for o in response.json()["outputs"]] == [0, 1, 2]
+    assert [u.grant.output_index for u in uploader.uploads] == [0, 1, 2]
+    assert (
+        executions
+        == {"none": [0, 1, 2], "late_upload": [0, 1, 0, 1, 2], "lookahead_render": [0, 1, 1, 2]}[
+            failure
+        ]
+    )
+
+
+@pytest.mark.asyncio
+async def test_cancelled_overlap_drains_upload_and_render_before_returning() -> None:
+    loop = asyncio.get_running_loop()
+    render: asyncio.Future[object] = loop.create_future()
+    started = asyncio.Event()
+    release_upload = asyncio.Event()
+    acknowledged = asyncio.Event()
+
+    async def upload() -> None:
+        await release_upload.wait()
+        acknowledged.set()
+
+    def start_next() -> asyncio.Future[object]:
+        started.set()
+        return render
+
+    request = asyncio.create_task(_overlap_one(upload(), start_next))
+    await asyncio.wait_for(started.wait(), timeout=5)
+    request.cancel()
+    release_upload.set()
+    await asyncio.wait_for(acknowledged.wait(), timeout=5)
+    assert not request.done()
+    render.set_result(None)
+    with pytest.raises(asyncio.CancelledError):
+        await request
 
 
 def test_partial_progress_cache_remains_bounded() -> None:
