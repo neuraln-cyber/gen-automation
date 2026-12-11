@@ -25,6 +25,7 @@ from gen_automation.domain.deliverability import (
     DeliverabilityError,
     require_comfy_workflow_deliverability,
 )
+from gen_automation.domain.detailer_steps import ANIMA_DETAILER_STEPS_SHA256
 from gen_automation.domain.generation_limits import (
     MAX_INLINE_OUTPUTS_PER_SIGNED_GENERATION_JOB,
     MAX_PROMPT_TEXT_BYTES_PER_GENERATION_JOB,
@@ -135,6 +136,9 @@ class _ResolvedJobParameters:
             loras.append(value)
         selected_generation = generation or self.generation
         generation_binding = selected_generation.model_dump(mode="json")
+        generation_binding["detailer_steps"] = (
+            selected_generation.detailer_steps or selected_generation.steps
+        )
         generation_binding["clip_stop_at_layer"] = -selected_generation.clip_skip
         generation_binding["detailer_prompt"] = (
             selected_generation.detailer_prompt or selected_generation.prompt
@@ -1719,6 +1723,18 @@ async def _load_workflow(
         )
     except ControlledTrioContractError as error:
         raise WorkerInputError(str(error)) from error
+    if generation.detailer_steps is not None:
+        detailers = [
+            node
+            for node in template.values()
+            if isinstance(node, dict) and node.get("class_type") == "FaceDetailer"
+        ]
+        if specification.sha256 != ANIMA_DETAILER_STEPS_SHA256 or len(detailers) != 1:
+            raise WorkerInputError("workflow does not support separate face steps")
+        inputs = detailers[0].get("inputs")
+        if not isinstance(inputs, dict) or inputs.get("steps") != {"$gen": "generation.steps"}:
+            raise WorkerInputError("unexpected face detailer step binding")
+        inputs["steps"] = {"$gen": "generation.detailer_steps"}
     rendered = (
         _render_multi_prompt_workflow(template, output_bindings)
         if len(output_bindings) > 1

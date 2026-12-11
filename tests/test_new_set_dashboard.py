@@ -231,6 +231,8 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
     assert "data-random-each-seed" in page.text
     assert "data-random-seed" in page.text
     assert 'name="seed" value="-1" min="-1"' in page.text
+    assert 'name="detailer_steps"' in page.text
+    assert 'placeholder="Match main steps"' in page.text
     assert "Actual seeds are saved with each result" in page.text
     assert (
         'min="-1" max="9223372036854775807" placeholder="Blank inherits; -1 randomizes every image"'
@@ -285,7 +287,14 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
         "planned_job_count": "3",
     }
 
-    first = client.post("/dashboard/new-set", data=form, follow_redirects=False)
+    incompatible = client.post(
+        "/dashboard/new-set", data={**form, "detailer_steps": "20"}, follow_redirects=False
+    )
+    assert incompatible.status_code == 409
+    assert "Separate face steps require" in incompatible.text
+    first = client.post(
+        "/dashboard/new-set", data={**form, "detailer_steps": ""}, follow_redirects=False
+    )
     replay = client.post("/dashboard/new-set", data=form, follow_redirects=False)
 
     assert first.status_code == 303

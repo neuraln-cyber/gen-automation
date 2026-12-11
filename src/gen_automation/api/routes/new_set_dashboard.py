@@ -742,6 +742,7 @@ def _default_values(options: NewSetOptions) -> dict[str, str]:
         "detailer_guide_size": "768",
         "detailer_max_size": "1536",
         "detailer_denoise": "0.4",
+        "detailer_steps": "",
         "detailer_bbox_threshold": "0.3",
         "detailer_bbox_dilation": "4",
         "detailer_bbox_crop_factor": "1.5",

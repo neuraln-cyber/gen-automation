@@ -10,7 +10,7 @@ import re
 import sys
 import time
 from collections import OrderedDict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -35,6 +35,7 @@ from gen_automation.gpu_worker.models import (
     JsonObject,
     SignedGenerateEnvelope,
     UploadedOutput,
+    UploadGrant,
     WorkerSettings,
     validate_approved_workflow,
     validate_upload_url,
@@ -46,7 +47,6 @@ from gen_automation.gpu_worker.runtime import (
     MultipartUploader,
     PayloadDownloader,
     WorkerPayloadDownloadError,
-    WorkerUploadError,
 )
 from gen_automation.gpu_worker.security import AuthorizationError, verify_authorization
 
@@ -82,6 +82,65 @@ class _AttemptProgress:
     total_output_bytes: int = 0
     cache_reset_attempted: bool = False
     response: GenerateWorkerResponse | None = None
+
+
+async def _upload_and_record(
+    uploader: MultipartUploader,
+    grant: UploadGrant,
+    content: bytes,
+    media_type: str,
+    attempt_id: str,
+    progress: _AttemptProgress,
+) -> None:
+    try:
+        await uploader.upload(grant=grant, content=content, media_type=media_type)
+    except Exception as error:
+        log_generation_failure(
+            phase="upload",
+            attempt_id=attempt_id,
+            output_index=grant.output_index,
+            uploaded_count=len(progress.uploaded),
+            error=error,
+        )
+        raise HTTPException(status_code=502, detail="upload failed") from None
+    progress.total_output_bytes += len(content)
+    progress.uploaded.append(
+        UploadedOutput(
+            asset_id=grant.asset_id,
+            upload_attempt_id=grant.upload_attempt_id,
+            output_index=grant.output_index,
+        )
+    )
+
+
+async def _overlap_one(
+    upload: Coroutine[Any, Any, None],
+    start_next: Callable[[], asyncio.Future[object]],
+) -> asyncio.Future[object] | None:
+    """Complete one ordered upload and return at most one speculative render."""
+
+    async def pair() -> asyncio.Future[object] | None:
+        transfer = asyncio.create_task(upload)
+        await asyncio.sleep(0)
+        if transfer.done():
+            transfer.result()
+            return None
+        try:
+            render = start_next()
+        except Exception:
+            await transfer
+            raise
+        await asyncio.gather(transfer, render, return_exceptions=True)
+        transfer.result()  # Discard the speculative render if the preceding upload failed.
+        return render  # Render failures go through the normal execute error handler.
+
+    pair_task = asyncio.create_task(pair())
+    try:
+        return await asyncio.shield(pair_task)
+    except asyncio.CancelledError:
+        # Keep the attempt lock until both the GPU and any acknowledged upload settle.
+        await asyncio.gather(pair_task, return_exceptions=True)
+        raise
 
 
 def _progressive_workflows(
@@ -503,17 +562,22 @@ def create_worker_app(
             grants_by_index = {grant.output_index: grant for grant in payload.uploads}
             uploaded_indices = {output.output_index for output in progress.uploaded}
             remaining = deque(progressive_workflows)
+            prefetched: asyncio.Future[object] | None = None
             while remaining:
                 branch_output_index, workflow = remaining.popleft()
                 if branch_output_index is not None and branch_output_index in uploaded_indices:
                     continue
                 try:
-                    raw_outputs = await loop.run_in_executor(
-                        execution_pool,
-                        _execute_if_ready,
-                        executor,
-                        workflow,
-                    )
+                    if prefetched is None:
+                        raw_outputs = await loop.run_in_executor(
+                            execution_pool,
+                            _execute_if_ready,
+                            executor,
+                            workflow,
+                        )
+                    else:
+                        ready, prefetched = prefetched, None
+                        raw_outputs = await ready
                 except WorkerNotReadyError:
                     raise HTTPException(status_code=503, detail="worker not ready") from None
                 except Exception as error:
@@ -616,38 +680,31 @@ def create_worker_app(
                         )
                         progress.response = failure
                         return failure
-                    try:
-                        await resolved_uploader.upload(
-                            grant=grant,
-                            content=content,
-                            media_type=output.media_type,
-                        )
-                    except WorkerUploadError as error:
-                        log_generation_failure(
-                            phase="upload",
-                            attempt_id=payload.attempt_id,
-                            output_index=output_index,
-                            uploaded_count=len(progress.uploaded),
-                            error=error,
-                        )
-                        raise HTTPException(status_code=502, detail="upload failed") from None
-                    except Exception as error:
-                        log_generation_failure(
-                            phase="upload",
-                            attempt_id=payload.attempt_id,
-                            output_index=output_index,
-                            uploaded_count=len(progress.uploaded),
-                            error=error,
-                        )
-                        raise HTTPException(status_code=502, detail="upload failed") from None
-                    progress.total_output_bytes += len(content)
-                    progress.uploaded.append(
-                        UploadedOutput(
-                            asset_id=grant.asset_id,
-                            upload_attempt_id=grant.upload_attempt_id,
-                            output_index=output_index,
-                        )
+                    transfer = _upload_and_record(
+                        resolved_uploader,
+                        grant,
+                        content,
+                        output.media_type,
+                        payload.attempt_id,
+                        progress,
                     )
+                    if (
+                        branch_output_index is not None
+                        and remaining
+                        and remaining[0][0] not in uploaded_indices
+                    ):
+                        prefetched = await _overlap_one(
+                            transfer,
+                            partial(
+                                loop.run_in_executor,
+                                execution_pool,
+                                _execute_if_ready,
+                                executor,
+                                remaining[0][1],
+                            ),
+                        )
+                    else:
+                        await transfer
                     uploaded_indices.add(output_index)
 
             response = GenerateResponse(

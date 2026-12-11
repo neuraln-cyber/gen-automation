@@ -160,6 +160,9 @@ class GenerationParameters(StrictModel):
     detailer_guide_size: int = Field(default=768, ge=512, le=2048, multiple_of=64)
     detailer_max_size: int = Field(default=1024, ge=512, le=4096, multiple_of=64)
     detailer_denoise: float = Field(default=0.35, ge=0.05, le=1.0)
+    detailer_steps: int | None = Field(
+        default=None, ge=1, le=200, strict=True, exclude_if=lambda v: v is None
+    )
     detailer_bbox_threshold: float = Field(default=0.5, ge=0.1, le=0.95)
     detailer_bbox_dilation: int = Field(default=10, ge=-64, le=128)
     detailer_bbox_crop_factor: float = Field(default=3.0, ge=1.0, le=5.0)

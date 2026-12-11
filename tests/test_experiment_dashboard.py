@@ -11,11 +11,19 @@ from sqlalchemy import select
 from gen_automation.db.models import (
     ExperimentWarmLease,
     GenerationJob,
+    ModelArtifactApproval,
     Release,
     ReleaseVersion,
     SaladDeployment,
+    WorkflowApproval,
 )
-from gen_automation.domain.enums import DesiredDeploymentState, SaladDeploymentState
+from gen_automation.domain.detailer_steps import ANIMA_DETAILER_STEPS_SHA256
+from gen_automation.domain.enums import (
+    DesiredDeploymentState,
+    GenerationModelFamily,
+    ModelArtifactFamily,
+    SaladDeploymentState,
+)
 from gen_automation.gpu_worker.artifacts import (
     ArtifactKind,
     ModelArtifactSpec,
@@ -185,6 +193,52 @@ def _automation_form(
         form[f"lora_{slot}_id"] = ""
         form[f"lora_{slot}_weight"] = ""
     return form
+
+
+def test_anima_form_freezes_face_steps_in_each_original_output(client: TestClient) -> None:
+    options = _seed_options(client)
+    assert client.portal is not None
+    database = client.app.state.database
+
+    async def use_anima_approval() -> None:
+        async with database.sessions() as session:
+            model = await session.get(ModelArtifactApproval, options.checkpoints[0].approval_id)
+            workflow = await session.get(WorkflowApproval, options.workflows[0].approval_id)
+            assert model is not None and workflow is not None
+            model.model_family = ModelArtifactFamily.ANIMA
+            workflow.model_family = GenerationModelFamily.ANIMA
+            workflow.workflow_sha256 = ANIMA_DETAILER_STEPS_SHA256
+            workflow.reviewed_node_classes = ["KSampler", "FaceDetailer", "SaveImage"]
+            await session.commit()
+
+    client.portal.call(use_anima_approval)
+    page = client.get("/dashboard/new-set")
+    assert 'data-detailer-steps="true"' in page.text
+    form = _automation_form(
+        page.text,
+        options,
+        slug="face-step-test",
+        title="Face step test",
+        batches=[{"name": "Normal batch", "image_count": 3, "prompt": "portrait", "seed": 123}],
+    )
+    response = client.post(
+        "/dashboard/new-set", data={**form, "detailer_steps": "20"}, follow_redirects=False
+    )
+    assert response.status_code == 303
+
+    async def check() -> None:
+        async with database.sessions() as session:
+            job = (await session.scalars(select(GenerationJob))).one()
+            version = (await session.scalars(select(ReleaseVersion))).one()
+            values = [
+                version.specification["generation"],
+                job.parameters["generation"],
+                *job.parameters["output_generations"],
+            ]
+            assert len(values) == 5
+            assert all((value["steps"], value["detailer_steps"]) == (30, 20) for value in values)
+
+    client.portal.call(check)
 
 
 def test_experiment_lab_is_the_full_automation_builder_plus_warm_controls(

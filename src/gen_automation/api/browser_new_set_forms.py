@@ -63,6 +63,7 @@ _FIELDS = frozenset(
 )
 _OPTIONAL_FIELDS = frozenset(
     {
+        "detailer_steps",
         # Accepted only for forms rendered before the automatic-final-size rollout.
         # The submitted value is ignored; the server derives the target from the plan.
         "desired_accepted_count",
@@ -215,6 +216,9 @@ async def read_new_set_form(request: Request) -> BrowserNewSetForm:
                 values["detailer_max_size"],
                 label="Detailer maximum size",
             ),
+            detailer_steps=_integer(values["detailer_steps"], label="Face detailer steps")
+            if values.get("detailer_steps")
+            else None,
             detailer_denoise=_float(
                 values["detailer_denoise"],
                 label="Detailer denoise",
@@ -538,6 +542,7 @@ def _validation_message(error: ValidationError) -> str:
         "detailer_guide_size": "Detailer guide size",
         "detailer_max_size": "Detailer maximum size",
         "detailer_denoise": "Detailer denoise",
+        "detailer_steps": "Face detailer steps",
         "detailer_bbox_threshold": "Detailer face threshold",
         "detailer_bbox_dilation": "Detailer face dilation",
         "detailer_bbox_crop_factor": "Detailer crop factor",
