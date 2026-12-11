@@ -23,6 +23,7 @@ from gen_automation.domain.controlled_duo import (
     require_controlled_trio_capabilities,
 )
 from gen_automation.domain.deliverability import MAX_ACCEPTED_IMAGES_PER_RELEASE
+from gen_automation.domain.detailer_steps import ANIMA_DETAILER_STEPS_SHA256
 from gen_automation.domain.generation_limits import (
     MAX_INLINE_OUTPUTS_PER_SIGNED_GENERATION_JOB,
     MAX_OUTPUTS_PER_GENERATION_JOB,
@@ -317,6 +318,13 @@ class ReleaseSpecification(StrictModel):
 
     @model_validator(mode="after")
     def validate_release_plan(self) -> "ReleaseSpecification":
+        if self.workflow.sha256 != ANIMA_DETAILER_STEPS_SHA256 and (
+            self.generation.detailer_steps is not None
+            or any(batch.generation.detailer_steps is not None for batch in self.generation_batches)
+        ):
+            raise ValueError(
+                "separate face steps require the reviewed Anima base + detailer workflow"
+            )
         names = [reference.name for reference in self.wildcard_versions]
         if len(names) != len(set(names)):
             raise ValueError("wildcard version names must be unique")
