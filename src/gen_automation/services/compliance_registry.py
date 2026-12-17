@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal, cast
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,7 +14,6 @@ from gen_automation.db.models import (
     IdempotencyRecord,
     ManagedLoraArtifact,
     ModelArtifactApproval,
-    SubjectApproval,
     WorkflowApproval,
 )
 from gen_automation.domain.canonical import canonical_sha256
@@ -22,7 +21,6 @@ from gen_automation.domain.compliance_registry import (
     ApprovalEvidence,
     ApprovalRevoke,
     ModelArtifactApprovalCreate,
-    SubjectApprovalCreate,
     WorkflowApprovalCreate,
 )
 from gen_automation.domain.enums import (
@@ -31,11 +29,10 @@ from gen_automation.domain.enums import (
     GenerationModelFamily,
     ManagedLoraLifecycle,
 )
-from gen_automation.services.compliance import canonical_source_sha256
 
-RegistryName = Literal["subject", "model_artifact", "workflow"]
-ApprovalModel = SubjectApproval | ModelArtifactApproval | WorkflowApproval
-ApprovalModelType = type[SubjectApproval] | type[ModelArtifactApproval] | type[WorkflowApproval]
+RegistryName = Literal["model_artifact", "workflow"]
+ApprovalModel = ModelArtifactApproval | WorkflowApproval
+ApprovalModelType = type[ModelArtifactApproval] | type[WorkflowApproval]
 
 _IDEMPOTENCY_KEY_MAX_LENGTH = 200
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -73,127 +70,6 @@ class ApprovalMutationResult:
     revoked_by_user_id: UUID | None
     revoked_at: datetime | None
     replayed: bool
-
-
-async def approve_subject(
-    session: AsyncSession,
-    *,
-    command: SubjectApprovalCreate,
-    actor_user_id: UUID,
-    idempotency_key: str,
-    now: datetime | None = None,
-) -> ApprovalMutationResult:
-    approved_at = _as_utc(now or datetime.now(UTC))
-    key = _idempotency_key(idempotency_key)
-    request_sha256 = _request_sha256(
-        registry="subject",
-        action="approve",
-        actor_user_id=actor_user_id,
-        command=command.model_dump(mode="json"),
-    )
-    replay = await _idempotency_replay(
-        session,
-        scope=_scope("subject", "approve"),
-        key=key,
-        request_sha256=request_sha256,
-    )
-    if replay is not None:
-        return replay
-
-    await _require_actor(session, actor_user_id)
-    source_url = str(command.canonical_source_url)
-    identity_sha256 = canonical_source_sha256(source_url)
-    evidence = command.evidence.model_dump(mode="json")
-    evidence_sha256 = canonical_sha256(evidence)
-    rows = list(
-        (
-            await session.scalars(
-                select(SubjectApproval)
-                .where(
-                    or_(
-                        SubjectApproval.canonical_source_sha256 == identity_sha256,
-                        SubjectApproval.slug == command.slug,
-                    )
-                )
-                .order_by(SubjectApproval.approval_version, SubjectApproval.id)
-                .with_for_update()
-            )
-        ).all()
-    )
-    for row in rows:
-        if row.is_current:
-            _validate_current_approval(row, registry="subject")
-    current_source = next(
-        (row for row in rows if row.is_current and row.canonical_source_sha256 == identity_sha256),
-        None,
-    )
-    slug_collision = next(
-        (
-            row
-            for row in rows
-            if row.is_current
-            and row.slug == command.slug
-            and row.canonical_source_sha256 != identity_sha256
-        ),
-        None,
-    )
-    if slug_collision is not None:
-        raise ComplianceRegistryConflictError("subject slug belongs to another current approval")
-    if current_source is not None and _subject_matches(
-        current_source,
-        command=command,
-        source_url=source_url,
-        evidence=evidence,
-        evidence_sha256=evidence_sha256,
-    ):
-        return await _record_reaffirmation(
-            session,
-            current_source,
-            registry="subject",
-            identity_sha256=identity_sha256,
-            actor_user_id=actor_user_id,
-            scope=_scope("subject", "approve"),
-            key=key,
-            request_sha256=request_sha256,
-            now=approved_at,
-        )
-
-    version = max((row.approval_version for row in rows), default=0) + 1
-    if current_source is not None:
-        _supersede(current_source, actor_user_id=actor_user_id, now=approved_at)
-        await session.flush()
-    approval = SubjectApproval(
-        slug=command.slug,
-        display_name=command.display_name,
-        canonical_source_url=source_url,
-        canonical_source_sha256=identity_sha256,
-        canonical_age=command.canonical_age,
-        clearly_adult=True,
-        is_fictional=True,
-        is_aged_up_minor=False,
-        distribution_rights_approved=True,
-        adult_derivative_rights_approved=True,
-        evidence=evidence,
-        evidence_sha256=evidence_sha256,
-        status=ApprovalStatus.APPROVED,
-        is_current=True,
-        approval_version=version,
-        approved_by_user_id=actor_user_id,
-        approved_at=approved_at,
-        revoked_by_user_id=None,
-        revoked_at=None,
-    )
-    return await _insert_approval(
-        session,
-        approval,
-        registry="subject",
-        identity_sha256=identity_sha256,
-        actor_user_id=actor_user_id,
-        scope=_scope("subject", "approve"),
-        key=key,
-        request_sha256=request_sha256,
-        now=approved_at,
-    )
 
 
 async def approve_model_artifact(
@@ -431,27 +307,6 @@ async def approve_workflow(
     )
 
 
-async def revoke_subject(
-    session: AsyncSession,
-    *,
-    approval_id: UUID,
-    command: ApprovalRevoke,
-    actor_user_id: UUID,
-    idempotency_key: str,
-    now: datetime | None = None,
-) -> ApprovalMutationResult:
-    return await _revoke(
-        session,
-        model=SubjectApproval,
-        registry="subject",
-        approval_id=approval_id,
-        command=command,
-        actor_user_id=actor_user_id,
-        idempotency_key=idempotency_key,
-        now=now,
-    )
-
-
 async def revoke_model_artifact(
     session: AsyncSession,
     *,
@@ -506,18 +361,8 @@ async def list_current_approvals(
     *,
     registry: RegistryName,
 ) -> tuple[ApprovalMutationResult, ...]:
-    if registry == "subject":
+    if registry == "model_artifact":
         rows: list[ApprovalModel] = list(
-            (
-                await session.scalars(
-                    select(SubjectApproval)
-                    .where(SubjectApproval.is_current.is_(True))
-                    .order_by(SubjectApproval.slug)
-                )
-            ).all()
-        )
-    elif registry == "model_artifact":
-        rows = list(
             (
                 await session.scalars(
                     select(ModelArtifactApproval)
@@ -779,31 +624,6 @@ def _supersede(
     approval.revoked_at = now
 
 
-def _subject_matches(
-    approval: SubjectApproval,
-    *,
-    command: SubjectApprovalCreate,
-    source_url: str,
-    evidence: dict[str, Any],
-    evidence_sha256: str,
-) -> bool:
-    return (
-        approval.status == ApprovalStatus.APPROVED
-        and approval.is_current
-        and approval.slug == command.slug
-        and approval.display_name == command.display_name
-        and approval.canonical_source_url == source_url
-        and approval.canonical_age == command.canonical_age
-        and approval.clearly_adult
-        and approval.is_fictional
-        and not approval.is_aged_up_minor
-        and approval.distribution_rights_approved
-        and approval.adult_derivative_rights_approved
-        and approval.evidence == evidence
-        and approval.evidence_sha256 == evidence_sha256
-    )
-
-
 def _artifact_matches(
     approval: ModelArtifactApproval,
     *,
@@ -867,27 +687,7 @@ def _validate_current_approval(
         ):
             raise ValueError
         evidence = ApprovalEvidence.model_validate(approval.evidence)
-        if isinstance(approval, SubjectApproval):
-            if registry != "subject":
-                raise ValueError
-            command = SubjectApprovalCreate(
-                slug=approval.slug,
-                display_name=approval.display_name,
-                canonical_source_url=approval.canonical_source_url,
-                canonical_age=approval.canonical_age,
-                clearly_adult=approval.clearly_adult,
-                is_fictional=approval.is_fictional,
-                is_aged_up_minor=approval.is_aged_up_minor,
-                distribution_rights_approved=approval.distribution_rights_approved,
-                adult_derivative_rights_approved=approval.adult_derivative_rights_approved,
-                evidence=evidence,
-            )
-            if (
-                canonical_source_sha256(str(command.canonical_source_url))
-                != approval.canonical_source_sha256
-            ):
-                raise ValueError
-        elif isinstance(approval, ModelArtifactApproval):
+        if isinstance(approval, ModelArtifactApproval):
             if registry != "model_artifact":
                 raise ValueError
             ModelArtifactApprovalCreate(
@@ -931,20 +731,16 @@ def _result(
     registry: RegistryName,
     replayed: bool,
 ) -> ApprovalMutationResult:
-    if isinstance(approval, SubjectApproval):
-        identity_sha256 = approval.canonical_source_sha256
-        name = approval.display_name
-    elif isinstance(approval, ModelArtifactApproval):
-        identity_sha256 = approval.artifact_sha256
-        name = approval.name
-    else:
-        identity_sha256 = approval.workflow_sha256
-        name = approval.name
+    identity_sha256 = (
+        approval.artifact_sha256
+        if isinstance(approval, ModelArtifactApproval)
+        else approval.workflow_sha256
+    )
     return ApprovalMutationResult(
         registry=registry,
         approval_id=approval.id,
         identity_sha256=identity_sha256,
-        name=name,
+        name=approval.name,
         approval_version=approval.approval_version,
         status=approval.status,
         is_current=approval.is_current,
@@ -1020,7 +816,7 @@ def _result_from_response(body: object) -> ApprovalMutationResult:
         if body.get("schema") != "compliance-approval-result/v1":
             raise ValueError
         registry = body["registry"]
-        if registry not in {"subject", "model_artifact", "workflow"}:
+        if registry not in {"model_artifact", "workflow"}:
             raise ValueError
         identity_sha256 = body["identity_sha256"]
         evidence_sha256 = body["evidence_sha256"]

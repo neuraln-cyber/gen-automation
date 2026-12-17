@@ -110,11 +110,11 @@ def test_controlled_duo_capabilities_fail_closed_and_costs_are_honest() -> None:
 def test_controlled_duo_swap_moves_the_whole_character_contract() -> None:
     script = SCRIPT.read_text(encoding="utf-8")
 
-    assert "characterA.subject.value = characterB.subject.value" in script
+    assert "characterA.subject" not in script
     assert "characterA.prompt.value = characterB.prompt.value" in script
     assert "characterA.negative.value = characterB.negative.value" in script
     assert "characterA.pose.value = characterB.pose.value" in script
-    assert "characterB.subject.value = values.subject" in script
+    assert "characterB.subject" not in script
     assert "characterB.prompt.value = values.prompt" in script
     assert "characterB.negative.value = values.negative" in script
     assert "characterB.pose.value = values.pose" in script
@@ -137,7 +137,7 @@ def test_single_duo_toggle_has_one_capability_driven_owner_and_restores_contract
     assert "builder.dataset[`controlledPose${key}`] = pose.value" in script
     assert "builder.dataset.controlledInteraction = interaction.value" in script
     assert "selectWorkflowForMode(nextMode);" in script
-    assert 'if (!control.value) return "";' in script
+    assert "setAutomaticPrompt" not in script
 
 
 def test_controlled_duo_pose_wildcards_and_batch_overrides_follow_automation_state() -> None:
@@ -185,7 +185,7 @@ def test_controlled_trio_is_capability_gated_balanced_and_pose_free() -> None:
     assert "{% if trio_available %}" in new_set
     assert 'value="trio"' in new_set
     assert "Three characters" in new_set
-    assert 'name="subject_3_id"' in new_set
+    assert 'name="subject_3_id"' not in new_set
     for preset in ("trio_flexible", "trio_row", "trio_triangle", "trio_depth"):
         assert f'value="{preset}"' in controls
         assert f"{preset}:" in script

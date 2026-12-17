@@ -69,10 +69,13 @@ def test_generation_form_has_named_device_local_settings_presets() -> None:
         encoding="utf-8"
     )
 
+    assert "dashboard/_presets.html" in template
+    template += (ROOT / "src/gen_automation/templates/dashboard/_presets.html").read_text(
+        encoding="utf-8"
+    )
     assert "data-automation-presets" in template
     assert "Set presets" in template
-    assert "every named batch and prompt" in template
-    assert "Saved on this device" in template
+    assert "Saved in this browser" in template
     assert "data-automation-preset-save" in template
     assert "data-automation-preset-load" in template
     assert "data-automation-preset-delete" in template
@@ -85,18 +88,18 @@ def test_generation_form_has_named_device_local_settings_presets() -> None:
     profile = template.index("automation-profile-panel")
     settings = template.index("automation-settings-panel")
     batches = template.index("automation-batches-panel")
-    assert identity < profile < settings < batches
+    assert identity < profile < batches < settings
     assert "consumePendingImageProfile" in script
     assert "loaded with changes needed" in script
     assert "is not currently approved" in script
     assert "is not currently available" in script
     assert "firstInvalidPresetControl" in script
-    assert '"subject_2_id"' in script
+    assert '"subject_2_id"' not in script
     assert '"composition_mode"' in script
     assert '"character_a_prompt"' in script
     assert '"character_b_prompt"' in script
-    assert "secondary_subject_name" in script
-    assert "secondary_subject_slug" in script
+    assert "secondary_subject_name" not in script
+    assert "secondary_subject_slug" not in script
     assert '["duo", "trio"].includes(compositionSource.mode)' in script
     assert '"Composition: two characters (A / B)"' in script
     assert '"Composition: three characters (A / B / C)"' in script
@@ -159,7 +162,7 @@ def test_generation_details_and_reuse_round_trip_the_controlled_trio_contract() 
         assert f'"{form_field}"' in reuse
     assert 'details.composition.mode === "trio"' in reuse
     assert '"3"' in reuse
-    assert "tertiary_subject_name: details.subjects[2]?.name" in reuse
+    assert "details.subjects" not in reuse
 
 
 def test_generation_presets_capture_and_restore_complete_ordered_batch_queues() -> None:
@@ -170,6 +173,10 @@ def test_generation_presets_capture_and_restore_complete_ordered_batch_queues() 
         encoding="utf-8"
     )
 
+    assert "dashboard/_presets.html" in template
+    template += (ROOT / "src/gen_automation/templates/dashboard/_presets.html").read_text(
+        encoding="utf-8"
+    )
     assert "Save preset" in template
     assert 'aria-atomic="true"' in template
     assert "normalizeAutomationPresetBatchPlan" in script

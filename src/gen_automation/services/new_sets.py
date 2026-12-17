@@ -24,7 +24,6 @@ from gen_automation.db.models import (
     ReleaseVersion,
     SaladDeployment,
     ScoringRun,
-    SubjectApproval,
     WorkflowApproval,
 )
 from gen_automation.domain.controlled_duo import (
@@ -80,7 +79,6 @@ from gen_automation.domain.release_spec import (
     ReleaseCreate,
     ReleaseSpecification,
     Slug,
-    SubjectSpecification,
     WorkflowSpecification,
 )
 from gen_automation.schemas import GenerationPlanRead, ProjectRead, ReleaseRead
@@ -199,9 +197,6 @@ class NewSetSubmission(BaseModel):
 
     slug: Slug
     title: str = Field(min_length=1, max_length=300)
-    subject_approval_id: UUID
-    secondary_subject_approval_id: UUID | None = None
-    tertiary_subject_approval_id: UUID | None = None
     composition_mode: Literal["single", "duo", "trio"] = "single"
     duo_contract_version: Literal[1, 2, 3] = 1
     composition_preset_id: DuoCompositionPreset | TrioCompositionPreset | None = None
@@ -287,11 +282,6 @@ class NewSetSubmission(BaseModel):
     def validate_plan(self) -> "NewSetSubmission":
         if self.composition_mode == "single":
             if (
-                self.secondary_subject_approval_id is not None
-                or self.tertiary_subject_approval_id is not None
-            ):
-                raise ValueError("single-character composition cannot include extra subjects")
-            if (
                 self.duo_contract_version != 1
                 or self.composition_preset_id is not None
                 or self.character_a_prompt.strip()
@@ -312,12 +302,6 @@ class NewSetSubmission(BaseModel):
                     "single-character composition cannot include Controlled Duo fields"
                 )
         elif self.composition_mode == "duo":
-            if self.secondary_subject_approval_id is None:
-                raise ValueError("two-character composition requires a second subject")
-            if self.tertiary_subject_approval_id is not None:
-                raise ValueError("two-character composition cannot include a third subject")
-            if self.secondary_subject_approval_id == self.subject_approval_id:
-                raise ValueError("two-character composition requires two different subjects")
             if not self.character_a_prompt.strip() or not self.character_b_prompt.strip():
                 raise ValueError("two-character composition requires both character prompts")
             if self.duo_contract_version == 1:
@@ -346,15 +330,6 @@ class NewSetSubmission(BaseModel):
             ):
                 raise ValueError("two-character composition cannot include Character C fields")
         else:
-            subject_ids = (
-                self.subject_approval_id,
-                self.secondary_subject_approval_id,
-                self.tertiary_subject_approval_id,
-            )
-            if any(subject_id is None for subject_id in subject_ids):
-                raise ValueError("three-character composition requires three subjects")
-            if len(set(subject_ids)) != 3:
-                raise ValueError("three-character composition requires three different subjects")
             if self.duo_contract_version != 3:
                 raise ValueError("three-character composition requires Controlled Trio contract v1")
             if not all(
@@ -447,14 +422,6 @@ class NewSetSubmission(BaseModel):
 
 
 @dataclass(frozen=True, slots=True)
-class SubjectOption:
-    approval_id: UUID
-    slug: str
-    name: str
-    canonical_age: int
-
-
-@dataclass(frozen=True, slots=True)
 class ArtifactOption:
     approval_id: UUID
     name: str
@@ -492,7 +459,6 @@ class WildcardOption:
 
 @dataclass(frozen=True, slots=True)
 class NewSetOptions:
-    subjects: tuple[SubjectOption, ...]
     checkpoints: tuple[ArtifactOption, ...]
     loras: tuple[ArtifactOption, ...]
     workflows: tuple[WorkflowOption, ...]
@@ -507,7 +473,7 @@ class NewSetOptions:
 
     @property
     def ready(self) -> bool:
-        return bool(self.subjects and self.model_families)
+        return bool(self.model_families)
 
 
 def _workflow_option(row: WorkflowApproval) -> WorkflowOption | None:
@@ -632,29 +598,6 @@ async def list_new_set_options(
     experiment_mode: bool = False,
 ) -> NewSetOptions:
     allowed_families = set(GenerationModelFamily)
-    subjects = tuple(
-        SubjectOption(
-            approval_id=row.id,
-            slug=row.slug,
-            name=row.display_name,
-            canonical_age=row.canonical_age,
-        )
-        for row in (
-            await session.scalars(
-                select(SubjectApproval)
-                .where(
-                    SubjectApproval.status == ApprovalStatus.APPROVED,
-                    SubjectApproval.is_current.is_(True),
-                    SubjectApproval.clearly_adult.is_(True),
-                    SubjectApproval.is_fictional.is_(True),
-                    SubjectApproval.is_aged_up_minor.is_(False),
-                    SubjectApproval.distribution_rights_approved.is_(True),
-                    SubjectApproval.adult_derivative_rights_approved.is_(True),
-                )
-                .order_by(SubjectApproval.display_name, SubjectApproval.id)
-            )
-        ).all()
-    )
     artifacts = list(
         (
             await session.scalars(
@@ -736,7 +679,6 @@ async def list_new_set_options(
         for library in wildcard_libraries
     )
     return NewSetOptions(
-        subjects=subjects,
         checkpoints=checkpoints,
         loras=loras,
         workflows=workflows,
@@ -791,17 +733,6 @@ async def create_and_approve_new_set(
     except ValueError as error:
         raise NewSetInputError(str(error)) from None
 
-    subject = await _approved_subject(session, command.subject_approval_id)
-    secondary_subject = (
-        await _approved_subject(session, command.secondary_subject_approval_id)
-        if command.secondary_subject_approval_id is not None
-        else None
-    )
-    tertiary_subject = (
-        await _approved_subject(session, command.tertiary_subject_approval_id)
-        if command.tertiary_subject_approval_id is not None
-        else None
-    )
     checkpoint = await _approved_artifact(
         session,
         command.checkpoint_approval_id,
@@ -884,48 +815,9 @@ async def create_and_approve_new_set(
         raise NewSetInputError(str(error)) from error
 
     effective_outputs_per_job = command.effective_outputs_per_job
-    base_generation = GenerationParameters(
-        prompt=(command.prompt if command.prompt.strip() else command.batches[0].prompt),
-        negative_prompt=command.negative_prompt,
-        detailer_prompt=command.detailer_prompt,
-        detailer_negative_prompt=command.detailer_negative_prompt,
-        seed=command.seed,
-        width=command.width,
-        height=command.height,
-        steps=command.steps,
-        cfg=command.cfg,
-        sampler=command.sampler,
-        scheduler=command.scheduler,
-        clip_skip=command.clip_skip,
-        outputs_per_job=effective_outputs_per_job,
-        hires_scale=command.hires_scale,
-        hires_denoise=command.hires_denoise,
-        hires_upscale_method=command.hires_upscale_method,
-        detailer_guide_size=command.detailer_guide_size,
-        detailer_max_size=command.detailer_max_size,
-        detailer_denoise=command.detailer_denoise,
-        detailer_steps=command.detailer_steps,
-        detailer_bbox_threshold=command.detailer_bbox_threshold,
-        detailer_bbox_dilation=command.detailer_bbox_dilation,
-        detailer_bbox_crop_factor=command.detailer_bbox_crop_factor,
-        detailer_feather=command.detailer_feather,
-        composition_mode=command.composition_mode,
-        duo_contract_version=command.duo_contract_version,
-        composition_preset_id=command.composition_preset_id,
-        character_a_prompt=command.character_a_prompt,
-        character_b_prompt=command.character_b_prompt,
-        character_a_pose_prompt=command.character_a_pose_prompt,
-        character_b_pose_prompt=command.character_b_pose_prompt,
-        character_c_prompt=command.character_c_prompt,
-        character_c_pose_prompt=command.character_c_pose_prompt,
-        character_a_negative_prompt=command.character_a_negative_prompt,
-        character_b_negative_prompt=command.character_b_negative_prompt,
-        character_c_negative_prompt=command.character_c_negative_prompt,
-        interaction_prompt=command.interaction_prompt,
-        camera_prompt=command.camera_prompt,
-        duo_isolation_mode=command.duo_isolation_mode,
-        duo_quality_mode=command.duo_quality_mode,
-    )
+    # Defaults are not a job. Apply each batch's overrides and actual fan-out
+    # before checking prompt budgets, including when the first batch is short.
+    defaults = command.model_dump(mode="python", include=set(GenerationParameters.model_fields))
     generation_batches: list[GenerationBatchSpecification] = []
     implicit_seed_offset = 0
     for batch in command.batches:
@@ -936,6 +828,7 @@ async def create_and_approve_new_set(
         )
         overrides: dict[str, object] = {
             "prompt": batch.prompt,
+            "outputs_per_job": min(effective_outputs_per_job, batch.image_count),
             "negative_prompt": (
                 command.negative_prompt if batch.negative_prompt is None else batch.negative_prompt
             ),
@@ -968,10 +861,10 @@ async def create_and_approve_new_set(
             if value is not None:
                 overrides[field_name] = value
         try:
-            batch_generation = GenerationParameters.model_validate(
-                {**base_generation.model_dump(mode="python"), **overrides}
-            )
-        except ValidationError:
+            batch_generation = GenerationParameters.model_validate({**defaults, **overrides})
+        except ValidationError as error:
+            if any(issue["type"] == "prompt_budget_exceeded" for issue in error.errors()):
+                raise
             raise NewSetInputError(
                 f"generation batch {batch.name!r} contains invalid generation overrides"
             ) from None
@@ -992,40 +885,24 @@ async def create_and_approve_new_set(
             )
         )
         implicit_seed_offset += batch.image_count
-    if not generation_batches and effective_outputs_per_job != command.outputs_per_job:
-        # Preserve the exact user-requested image count while transparently
-        # splitting any future composition-specific bounded request into safe
-        # provider jobs. The batch remains unrestricted from the user's point
-        # of view; only the internal fan-out changes.
-        generation_batches.append(
-            GenerationBatchSpecification(
-                name="Default batch",
-                image_count=command.planned_job_count * command.outputs_per_job,
-                generation=base_generation,
-            )
+    if generation_batches:
+        selected_generation = generation_batches[0].generation
+    else:
+        selected_generation = GenerationParameters.model_validate(
+            {**defaults, "outputs_per_job": effective_outputs_per_job}
         )
-    selected_generation = (
-        generation_batches[0].generation if generation_batches else base_generation
-    )
+        if effective_outputs_per_job != command.outputs_per_job:
+            generation_batches.append(
+                GenerationBatchSpecification(
+                    name="Default batch",
+                    image_count=command.planned_job_count * command.outputs_per_job,
+                    generation=selected_generation,
+                )
+            )
 
     specification = ReleaseSpecification(
-        schema_version=2 if generation_batches else 1,
+        schema_version=3,
         worker_request_budget_version=2,
-        subjects=[
-            SubjectSpecification(
-                name=row.display_name,
-                canonical_source_url=row.canonical_source_url,
-                canonical_age=row.canonical_age,
-                clearly_adult_approved=True,
-                adult_approval_evidence=(
-                    f"Server approval {row.id}, version {row.approval_version}."
-                ),
-                is_real_person=False,
-                is_aged_up_minor=False,
-            )
-            for row in (subject, secondary_subject, tertiary_subject)
-            if row is not None
-        ],
         checkpoint=ArtifactSpecification(
             name=checkpoint.name,
             source_url=checkpoint.source_url,
@@ -1298,7 +1175,8 @@ async def load_new_set_status(
         ready_for_review=ready_for_review,
         failed_jobs=failed_jobs,
         stop_requested=stop_requested,
-        quality_scoring_enabled=quality_scoring_enabled,
+        quality_scoring_enabled=quality_scoring_enabled
+        and version.specification.get("schema_version") != 3,
     )
     status_now = datetime.now(UTC)
     if stage.key in {GenerationProgressStage.QUEUED, GenerationProgressStage.GPU_STARTING}:
@@ -1542,7 +1420,7 @@ def _generation_progress_stage(
                 GenerationProgressStage.REVIEW,
                 step=5,
                 label="Ready for review",
-                detail=f"All {ranking_count} images are ranked and ready to inspect.",
+                detail=f"All {ranking_count} images are ready to review.",
             ),
             None,
         )
@@ -1571,12 +1449,12 @@ def _generation_progress_stage(
             _stage(
                 GenerationProgressStage.ERROR,
                 step=4,
-                label="Ranking needs attention",
+                label="Review needs attention",
                 detail="Review preparation finished, but the frozen image list is incomplete.",
             ),
             GenerationProgressError(
                 code="ranking_incomplete",
-                message="The completed ranking needs operator attention.",
+                message="The saved image list needs attention.",
                 retryable=False,
             ),
         )
@@ -1591,12 +1469,32 @@ def _generation_progress_stage(
                 detail=(
                     f"{scored} of {total} images have completed quality scoring."
                     if quality_scoring_enabled
-                    else "Preparing your images for manual review. Automatic scoring is suspended."
+                    else "Arranging your saved images in generation order."
                 ),
             ),
             None,
         )
 
+    # A submitted job may wait behind a different set, even after this set
+    # already saved images. Do not treat those older outputs as live GPU activity.
+    if (
+        attempt_counts.get(GenerationAttemptState.SUBMITTED, 0)
+        and not attempt_counts.get(GenerationAttemptState.RUNNING, 0)
+        and not state_counts.get(GenerationState.COLLECTING, 0)
+        and not state_counts.get(GenerationState.VERIFYING, 0)
+    ):
+        return (
+            _stage(
+                GenerationProgressStage.GPU_STARTING,
+                step=2,
+                label="Waiting for GPU",
+                detail=(
+                    f"{generated_outputs} of {expected_outputs} images saved. "
+                    "The queue accepted the next job. No job in this set is rendering yet."
+                ),
+            ),
+            None,
+        )
     generating_states = (
         GenerationState.COLLECTING,
         GenerationState.VERIFYING,
@@ -1641,7 +1539,7 @@ def _generation_progress_stage(
                 GenerationProgressStage.GPU_STARTING,
                 step=2,
                 label="GPU worker starting",
-                detail="The cloud GPU job is accepted and its worker is starting.",
+                detail="Waiting for a worker or preparing the next job.",
             ),
             None,
         )
@@ -1938,27 +1836,6 @@ async def _default_project(
         if concurrent is None:
             raise
         return ProjectRead.model_validate(concurrent)
-
-
-async def _approved_subject(
-    session: AsyncSession,
-    approval_id: UUID,
-) -> SubjectApproval:
-    subject = await session.scalar(
-        select(SubjectApproval).where(
-            SubjectApproval.id == approval_id,
-            SubjectApproval.status == ApprovalStatus.APPROVED,
-            SubjectApproval.is_current.is_(True),
-            SubjectApproval.clearly_adult.is_(True),
-            SubjectApproval.is_fictional.is_(True),
-            SubjectApproval.is_aged_up_minor.is_(False),
-            SubjectApproval.distribution_rights_approved.is_(True),
-            SubjectApproval.adult_derivative_rights_approved.is_(True),
-        )
-    )
-    if subject is None:
-        raise NewSetInputError("the selected subject is no longer approved")
-    return subject
 
 
 async def _approved_artifact(

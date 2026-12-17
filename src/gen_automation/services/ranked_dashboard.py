@@ -6,13 +6,15 @@ from types import MappingProxyType
 from typing import cast
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from gen_automation.db.models import (
     Asset,
     AssetRanking,
     AssetScore,
+    GenerationAttempt,
     GenerationJob,
     Project,
     Release,
@@ -20,7 +22,14 @@ from gen_automation.db.models import (
     ReviewTask,
     ScoringRun,
 )
-from gen_automation.domain.enums import AssetKind, AssetScoreState, ScoringRunState
+from gen_automation.domain.enums import (
+    AssetKind,
+    AssetScoreState,
+    AssetState,
+    GenerationAttemptState,
+    ReleasePhase,
+    ScoringRunState,
+)
 from gen_automation.services.dashboard_previews import dashboard_preview_url
 from gen_automation.services.generation_positions import generation_position
 from gen_automation.services.ranking_manifest import (
@@ -76,6 +85,39 @@ class DashboardRelease:
     completed_scoring_run_id: UUID | None
     ranked_asset_count: int
     ranking_is_complete: bool
+    saved: int = 0
+    planned: int = 0
+    rendering: bool = False
+    submitted: bool = False
+    last_saved_at: datetime | None = None
+
+    @property
+    def section(self) -> str:
+        if self.health != "healthy" or self.phase in {"paused", "cancelled"}:
+            return "attention"
+        if self.completed_scoring_run_id and not self.ranking_is_complete:
+            return "attention"
+        if self.phase == "published":
+            return "delivered"
+        if self.phase in {"approved", "rendering", "ready_to_publish", "publishing"}:
+            return "delivery"
+        return "ready" if self.ranking_is_complete else "active"
+
+    @property
+    def display_status(self) -> str:
+        if self.section == "active":
+            if self.phase == "reviewing":
+                return "Preparing review"
+            if self.rendering:
+                return "Generating"
+            if self.submitted:
+                return "Waiting for GPU"
+            return "Queued" if self.planned else self.phase.replace("_", " ").capitalize()
+        if self.section == "ready":
+            return "Review"
+        if self.section == "attention":
+            return self.phase.capitalize() if self.phase in {"paused", "cancelled"} else "Check set"
+        return self.phase.replace("_", " ").capitalize()
 
 
 @dataclass(frozen=True)
@@ -130,20 +172,48 @@ async def list_dashboard_releases(
     session: AsyncSession,
     *,
     limit: int = 200,
+    offset: int = 0,
+    search: str = "",
 ) -> tuple[DashboardRelease, ...]:
     if not 1 <= limit <= 500:
         raise ValueError("dashboard release limit must be between 1 and 500")
+    conditions = []
+    if search:
+        conditions.append(
+            or_(
+                Release.title.icontains(search, autoescape=True),
+                Project.name.icontains(search, autoescape=True),
+            )
+        )
+    active_first = case(
+        (Release.phase.in_((ReleasePhase.GENERATING, ReleasePhase.READY)), 0), else_=1
+    )
     release_rows = list(
         (
             await session.execute(
                 select(Release, Project, ReleaseVersion)
+                .options(
+                    load_only(
+                        Release.id,
+                        Release.slug,
+                        Release.title,
+                        Release.phase,
+                        Release.health,
+                        Release.current_version_no,
+                        Release.updated_at,
+                    ),
+                    load_only(Project.slug, Project.name),
+                    load_only(ReleaseVersion.id),
+                )
                 .join(Project, Project.id == Release.project_id)
                 .join(
                     ReleaseVersion,
                     (ReleaseVersion.release_id == Release.id)
                     & (ReleaseVersion.version_no == Release.current_version_no),
                 )
-                .order_by(Release.updated_at.desc(), Release.id)
+                .where(*conditions)
+                .order_by(active_first, Release.updated_at.desc(), Release.id)
+                .offset(offset)
                 .limit(limit)
             )
         ).all()
@@ -156,6 +226,9 @@ async def list_dashboard_releases(
         (
             await session.scalars(
                 select(ScoringRun)
+                .options(
+                    load_only(ScoringRun.id, ScoringRun.release_version_id, ScoringRun.asset_count)
+                )
                 .where(
                     ScoringRun.release_version_id.in_(version_ids),
                     ScoringRun.state == ScoringRunState.COMPLETED,
@@ -188,6 +261,15 @@ async def list_dashboard_releases(
         ).all()
         ranking_counts = {run_id: int(count) for run_id, count in count_rows}
 
+    # Only open versions need progress. Never fetch image data, prompts or job
+    # payloads for the library. Aggregate separately to avoid multiplying counts.
+    active = [
+        v.id
+        for release, _, v in release_rows
+        if release.phase in (ReleasePhase.READY, ReleasePhase.GENERATING, ReleasePhase.REVIEWING)
+        and v.id not in latest_by_version
+    ]
+    snapshots = await _queue_snapshots(session, active) if active else {}
     return tuple(
         _dashboard_release(
             release,
@@ -195,6 +277,7 @@ async def list_dashboard_releases(
             version,
             latest_by_version.get(version.id),
             ranking_counts,
+            snapshots.get(version.id),
         )
         for release, project, version in release_rows
     )
@@ -430,12 +513,62 @@ def _validate_expiry(expires_in: int) -> None:
         raise ValueError("dashboard signed URLs must expire within 60 to 900 seconds")
 
 
+@dataclass(frozen=True)
+class _QueueSnapshot:
+    planned: int
+    saved: int
+    last_saved: datetime | None
+    attempts: set[GenerationAttemptState]
+
+
+async def _queue_snapshots(
+    session: AsyncSession,
+    versions: list[UUID],
+) -> dict[UUID, _QueueSnapshot]:
+    version = GenerationJob.release_version_id
+    planned = await session.execute(
+        select(version, func.sum(GenerationJob.expected_output_count))
+        .where(version.in_(versions))
+        .group_by(version)
+    )
+    outputs = await session.execute(
+        select(version, func.count(Asset.id), func.max(Asset.available_at))
+        .join(Asset, Asset.generation_job_id == GenerationJob.id)
+        .where(
+            version.in_(versions),
+            Asset.kind == AssetKind.RAW_MASTER,
+            Asset.state == AssetState.AVAILABLE,
+        )
+        .group_by(version)
+    )
+    saved = {v: (int(total), latest) for v, total, latest in outputs}
+    attempts = await session.execute(
+        select(version, GenerationAttempt.state)
+        .join(GenerationAttempt, GenerationAttempt.job_id == GenerationJob.id)
+        .where(
+            version.in_(versions),
+            GenerationAttempt.state.in_(
+                (GenerationAttemptState.SUBMITTED, GenerationAttemptState.RUNNING)
+            ),
+        )
+        .distinct()
+    )
+    states: dict[UUID, set[GenerationAttemptState]] = {}
+    for v, state in attempts:
+        states.setdefault(v, set()).add(state)
+    return {
+        v: _QueueSnapshot(int(n or 0), *saved.get(v, (0, None)), states.get(v, set()))
+        for v, n in planned
+    }
+
+
 def _dashboard_release(
     release: Release,
     project: Project,
     _version: ReleaseVersion,
     run: ScoringRun | None,
     ranking_counts: Mapping[UUID, int],
+    snapshot: _QueueSnapshot | None = None,
 ) -> DashboardRelease:
     count = ranking_counts.get(run.id, 0) if run is not None else 0
     return DashboardRelease(
@@ -451,6 +584,11 @@ def _dashboard_release(
         completed_scoring_run_id=run.id if run is not None else None,
         ranked_asset_count=count,
         ranking_is_complete=run is not None and count == run.asset_count,
+        saved=snapshot.saved if snapshot else count,
+        planned=snapshot.planned if snapshot else count,
+        last_saved_at=snapshot.last_saved if snapshot else None,
+        rendering=bool(snapshot and GenerationAttemptState.RUNNING in snapshot.attempts),
+        submitted=bool(snapshot and GenerationAttemptState.SUBMITTED in snapshot.attempts),
     )
 
 

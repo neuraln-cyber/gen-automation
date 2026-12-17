@@ -893,10 +893,9 @@ async def test_provider_independent_multipart_upload_preserves_bytes_order_and_s
         for key, _max_bytes, _version_id, _etag in store.read_requests[read_cursor:]
         if key.startswith("finished-sets/")
     )
-    # The first part is read once to freeze/cache the shared manifest and once
-    # to stage its image. Later cycles reuse the cached manifest instead of
-    # downloading that large part again.
-    assert sorted(archive_reads.values()) == [1, 2]
+    # Freeze and stage from the same verified first part. Later cycles use the
+    # cached manifest and read only their own part.
+    assert sorted(archive_reads.values()) == [1, 1]
 
     async with approved.database.sessions() as session:
         delivery = await session.scalar(select(MegaSetDelivery))

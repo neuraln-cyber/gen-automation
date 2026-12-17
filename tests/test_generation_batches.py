@@ -92,7 +92,6 @@ def test_new_set_submission_requires_a_complete_distinct_duo() -> None:
     base = {
         "slug": "duo-validation",
         "title": "Duo validation",
-        "subject_approval_id": "00000000-0000-0000-0000-000000000001",
         "checkpoint_approval_id": "00000000-0000-0000-0000-000000000003",
         "workflow_approval_id": "00000000-0000-0000-0000-000000000004",
         "prompt": "two women together",
@@ -107,24 +106,11 @@ def test_new_set_submission_requires_a_complete_distinct_duo() -> None:
         "desired_accepted_count": 4,
     }
 
-    with pytest.raises(ValidationError, match="requires a second subject"):
-        NewSetSubmission.model_validate({**base, "composition_mode": "duo"})
-    with pytest.raises(ValidationError, match="two different subjects"):
-        NewSetSubmission.model_validate(
-            {
-                **base,
-                "composition_mode": "duo",
-                "secondary_subject_approval_id": base["subject_approval_id"],
-                "character_a_prompt": "character a",
-                "character_b_prompt": "character b",
-            }
-        )
     with pytest.raises(ValidationError, match="both character prompts"):
         NewSetSubmission.model_validate(
             {
                 **base,
                 "composition_mode": "duo",
-                "secondary_subject_approval_id": ("00000000-0000-0000-0000-000000000002"),
                 "character_a_prompt": "character a",
             }
         )
@@ -133,7 +119,6 @@ def test_new_set_submission_requires_a_complete_distinct_duo() -> None:
         {
             **base,
             "composition_mode": "duo",
-            "secondary_subject_approval_id": "00000000-0000-0000-0000-000000000002",
             "character_a_prompt": "character a",
             "character_b_prompt": "character b",
         }
@@ -212,7 +197,6 @@ def test_new_set_batch_submission_derives_job_count_and_allows_overproduction() 
     common = {
         "slug": "overnight-chain",
         "title": "Overnight chain",
-        "subject_approval_id": "10000000-0000-4000-8000-000000000001",
         "checkpoint_approval_id": "20000000-0000-4000-8000-000000000002",
         "workflow_approval_id": "30000000-0000-4000-8000-000000000003",
         "prompt": "",
@@ -254,7 +238,6 @@ def test_large_wildcard_queue_preserves_stage_order_and_derives_all_jobs() -> No
         {
             "slug": "large-ordered-queue",
             "title": "Large ordered queue",
-            "subject_approval_id": "10000000-0000-4000-8000-000000000001",
             "checkpoint_approval_id": "20000000-0000-4000-8000-000000000002",
             "workflow_approval_id": "30000000-0000-4000-8000-000000000003",
             "prompt": "",
@@ -299,7 +282,6 @@ def test_new_set_submission_accepts_one_twenty_five_image_provider_job() -> None
         {
             "slug": "one-job-twenty-five",
             "title": "One job, twenty-five images",
-            "subject_approval_id": "10000000-0000-4000-8000-000000000001",
             "checkpoint_approval_id": "20000000-0000-4000-8000-000000000002",
             "workflow_approval_id": "30000000-0000-4000-8000-000000000003",
             "negative_prompt": "low quality",
@@ -560,7 +542,6 @@ async def test_new_set_service_freezes_a_batch_queue_with_inherited_prompt_setti
         command = NewSetSubmission(
             slug="queued-set",
             title="Queued set",
-            subject_approval_id=options.subjects[0].approval_id,
             checkpoint_approval_id=options.checkpoints[0].approval_id,
             workflow_approval_id=options.workflows[0].approval_id,
             prompt="",
@@ -615,8 +596,9 @@ async def test_new_set_service_freezes_a_batch_queue_with_inherited_prompt_setti
         )
 
     frozen_batches = version.specification["generation_batches"]
-    assert version.specification["schema_version"] == 2
+    assert version.specification["schema_version"] == 3
     assert version.specification["planned_job_count"] == 3
+    assert [b["generation"]["outputs_per_job"] for b in frozen_batches] == [4, 3]
     assert frozen_batches[0]["generation"]["negative_prompt"] == "shared negative"
     assert frozen_batches[1]["generation"]["negative_prompt"] == ""
     assert frozen_batches[0]["generation"]["seed"] == 100
@@ -650,7 +632,6 @@ async def test_new_set_rejects_an_undeliverable_batch_before_creating_a_release(
         command = NewSetSubmission(
             slug="oversized-batch",
             title="Oversized batch",
-            subject_approval_id=options.subjects[0].approval_id,
             checkpoint_approval_id=options.checkpoints[0].approval_id,
             workflow_approval_id=options.workflows[0].approval_id,
             prompt="",
@@ -689,25 +670,10 @@ async def test_new_set_rejects_an_undeliverable_batch_before_creating_a_release(
     assert releases == []
 
 
-async def test_new_set_service_freezes_two_subjects_and_regional_prompts_in_order(
+async def test_new_set_service_freezes_regional_prompts_without_cast_selection(
     batch_database: Database,
 ) -> None:
     payload = valid_release_payload()
-    specification = payload["specification"]
-    assert isinstance(specification, dict)
-    subjects = specification["subjects"]
-    assert isinstance(subjects, list)
-    second_subject = deepcopy(subjects[0])
-    second_subject.update(
-        {
-            "name": "Second Approved Adult Character",
-            "canonical_source_url": "https://example.com/second-character",
-            "canonical_age": 31,
-            "adult_approval_evidence": "Official profile states age 31.",
-        }
-    )
-    subjects.append(second_subject)
-
     async with batch_database.sessions() as session:
         await seed_release_approvals(session, payload)
         workflow = await session.scalar(select(WorkflowApproval))
@@ -719,18 +685,12 @@ async def test_new_set_service_freezes_two_subjects_and_regional_prompts_in_orde
         ]
         await session.flush()
         options = await list_new_set_options(session)
-        primary = next(item for item in options.subjects if item.name == "Approved Adult Character")
-        secondary = next(
-            item for item in options.subjects if item.name == "Second Approved Adult Character"
-        )
         assert options.workflows[0].has_regional_prompting is True
         result = await create_and_approve_new_set(
             session,
             command=NewSetSubmission(
                 slug="regional-duo",
                 title="Regional duo",
-                subject_approval_id=primary.approval_id,
-                secondary_subject_approval_id=secondary.approval_id,
                 composition_mode="duo",
                 character_a_prompt="nico robin (one piece), adult woman",
                 character_b_prompt="boa hancock (one piece), adult woman",
@@ -769,23 +729,30 @@ async def test_new_set_service_freezes_two_subjects_and_regional_prompts_in_orde
         )
         assert version is not None
 
-    assert [item["name"] for item in version.specification["subjects"]] == [
-        "Approved Adult Character",
-        "Second Approved Adult Character",
-    ]
+    assert "subjects" not in version.specification
     generation = version.specification["generation"]
     assert generation["composition_mode"] == "duo"
     assert generation["character_a_prompt"] == "nico robin (one piece), adult woman"
     assert generation["character_b_prompt"] == "boa hancock (one piece), adult woman"
     assert generation["outputs_per_job"] == 25
-    assert version.specification["schema_version"] == 1
+    assert version.specification["schema_version"] == 3
     assert version.specification["planned_job_count"] == 1
     assert "generation_batches" not in version.specification
     assert [job.expected_output_count for job in jobs] == [25]
 
 
-def test_browser_new_set_accepts_the_optional_batch_plan_json_field(
-    client: TestClient,
+@pytest.mark.parametrize(
+    ("limit", "batch_size", "prompt_length", "expected_status"),
+    [
+        (4, None, 0, 303),
+        (25, 2, 3860, 303),  # JSON encoding exceeds the budget only at the unused 25 cap.
+        (25, 2, 4100, 303),  # Even the unencoded prompt would exceed the 25-output budget.
+        (25, 25, 3860, 422),
+        (25, 25, 4100, 422),
+    ],
+)
+def test_browser_new_set_budgets_the_actual_batch_plan(
+    client: TestClient, limit: int, batch_size: int | None, prompt_length: int, expected_status: int
 ) -> None:
     database = client.app.state.database
     assert client.portal is not None
@@ -812,7 +779,6 @@ def test_browser_new_set_accepts_the_optional_batch_plan_json_field(
         "idempotency_key": hidden("idempotency_key"),
         "slug": "browser-batch-queue",
         "title": "Browser batch queue",
-        "subject_id": str(options.subjects[0].approval_id),
         "checkpoint_id": str(options.checkpoints[0].approval_id),
         "workflow_id": str(options.workflows[0].approval_id),
         "prompt": "",
@@ -827,7 +793,7 @@ def test_browser_new_set_accepts_the_optional_batch_plan_json_field(
         "sampler": "euler_ancestral",
         "scheduler": "karras",
         "clip_skip": "2",
-        "outputs_per_job": "4",
+        "outputs_per_job": str(limit),
         "hires_scale": "1.5",
         "hires_denoise": "0.35",
         "hires_upscale_method": "bislerp",
@@ -857,6 +823,16 @@ def test_browser_new_set_accepts_the_optional_batch_plan_json_field(
         form[f"lora_{slot}_id"] = ""
         form[f"lora_{slot}_weight"] = ""
 
+    if batch_size:
+        form["prompt"] = "a" * prompt_length
+        form["batch_plan"] = json.dumps(
+            [
+                {"name": "First", "image_count": 2, "prompt": "short"},
+                {"name": "Second", "image_count": batch_size, "prompt": "b" * prompt_length},
+            ]
+        )
     response = client.post("/dashboard/new-set", data=form, follow_redirects=False)
-
-    assert response.status_code == 303
+    assert response.status_code == expected_status
+    if expected_status == 422:
+        assert "lower Images per GPU job" in response.text
+        assert "selected approvals" not in response.text

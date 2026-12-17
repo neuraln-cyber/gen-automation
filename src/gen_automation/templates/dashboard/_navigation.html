@@ -1,0 +1,32 @@
+{% set path = request.url.path %}
+{% macro link(url, label, icon, selected) %}
+  <a href="/dashboard{{ url }}" {% if selected %}aria-current="page"{% endif %}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ icon }}"/></svg>{{ label }}</a>
+{% endmacro %}
+<header class="studio-rail">
+  <a href="/dashboard" class="studio-brand" aria-label="Studio home">
+    <svg viewBox="0 0 36 36" aria-hidden="true">
+      <path d="M3 25V6l10 10v13M33 11v19L23 20V7M3 25l10 5 10-24 10 5" />
+    </svg>
+    <strong>Studio</strong>
+  </a>
+  <nav aria-label="Primary navigation">
+    <span>Workspace</span>
+    {{ link("", "My sets", "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z", path == "/dashboard" or path.startswith(("/dashboard/releases/", "/dashboard/review-tasks/"))) }}
+    {{ link("/new-set", "New set", "M12 4v16M4 12h16", path.startswith("/dashboard/new-set") and not experiment_mode) }}
+    {{ link("/experiments/new", "Experiment Lab", "M9 3h6M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M8 14h8", path.startswith("/dashboard/experiments") or experiment_mode) }}
+    {{ link("/animations", "Animate", "M3 5h12v14H3z M15 10l6-4v12l-6-4", path.startswith("/dashboard/animations")) }}
+    <span>Tools</span>
+    {% if principal.role.value in ["owner", "admin"] %}
+      {{ link("/loras", "LoRAs", "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5M2 17l10 5 10-5", path.startswith("/dashboard/loras")) }}
+    {% endif %}
+    {{ link("/wildcards", "Wildcards", "M4 5h3c5 0 5 14 10 14h4m-3-3 3 3-3 3M4 19h3l3-4m4-6 3-4h4m-3-3 3 3-3 3", path.startswith("/dashboard/wildcards")) }}
+    {% if principal.role.value == "owner" %}
+      {% if request.app.state.settings is defined and request.app.state.settings.semantic_learning_enabled %}
+        {{ link("/anatomy-learning", "Anatomy learning", "M4 20V4m0 16h16M8 16v-4m5 4V8m5 8V5", path.startswith("/dashboard/anatomy-learning")) }}
+      {% endif %}
+      {{ link("/watermarking", "Watermark", "M12 3C10 6 5 11 5 15a7 7 0 0 0 14 0c0-4-5-9-7-12z", path.startswith("/dashboard/watermarking")) }}
+    {% endif %}
+  </nav>
+  <div class="studio-user"><span>{{ principal.display_name[:1]|upper }}</span>{{ principal.display_name }}</div>
+</header>

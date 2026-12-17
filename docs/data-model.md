@@ -13,9 +13,10 @@ versioned configuration rather than relationships.
   count, schedule, and optimistic `lock_version`.
 - `release_versions`: immutable canonical specification JSON and SHA-256,
   workflow/container digest, prompt template, model manifest, and publishing plan.
-- `compliance_checks`: immutable results/evidence for adult-character approval,
-  real-person exclusion or consent, model licence, destination eligibility, and
-  applicable jurisdictional restrictions.
+- `compliance_checks`: immutable model licence and workflow integrity evidence.
+  Release specifications v1/v2 also store character evidence. New dashboard
+  sets use v3, which has no character registry references and supports both
+  single and batched generation.
 
 Every downstream row references a specific release version.
 

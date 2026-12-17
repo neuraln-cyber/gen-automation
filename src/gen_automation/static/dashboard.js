@@ -97,9 +97,6 @@
     }, { capture: true });
   }
   const AUTOMATION_PRESET_FIELDS = Object.freeze([
-    "subject_id",
-    "subject_2_id",
-    "subject_3_id",
     "composition_mode",
     "character_a_prompt",
     "character_b_prompt",
@@ -422,7 +419,7 @@
         && typeof item.id === "string"
         && typeof item.name === "string"
         && item.profile && typeof item.profile === "object"
-      )).slice(0, 30);
+      ));
     } catch (_error) {
       return [];
     }
@@ -581,9 +578,6 @@
         weight: weightControl instanceof HTMLInputElement ? weightControl.value : "1",
       }];
     });
-    const subject = namedControl(form, "subject_id")?.selectedOptions?.item(0);
-    const secondarySubject = namedControl(form, "subject_2_id")?.selectedOptions?.item(0);
-    const tertiarySubject = namedControl(form, "subject_3_id")?.selectedOptions?.item(0);
     const checkpoint = namedControl(form, "checkpoint_id")?.selectedOptions?.item(0);
     const workflow = namedControl(form, "workflow_id")?.selectedOptions?.item(0);
     return {
@@ -591,12 +585,6 @@
       fields,
       loras,
       matches: {
-        subject_name: subject?.dataset.subjectName || "",
-        subject_slug: subject?.dataset.subjectSlug || "",
-        secondary_subject_name: secondarySubject?.dataset.subjectName || "",
-        secondary_subject_slug: secondarySubject?.dataset.subjectSlug || "",
-        tertiary_subject_name: tertiarySubject?.dataset.subjectName || "",
-        tertiary_subject_slug: tertiarySubject?.dataset.subjectSlug || "",
         checkpoint_name: checkpoint?.dataset.checkpointName || "",
         checkpoint_sha256: checkpoint?.dataset.checkpointSha256 || "",
         workflow_name: workflow?.dataset.workflowName || "",
@@ -674,9 +662,6 @@
     form.dataset.applyingAutomationProfile = "true";
     const missing = [];
     const matchedSelects = new Set([
-      "subject_id",
-      "subject_2_id",
-      "subject_3_id",
       "composition_mode",
       "checkpoint_id",
       "workflow_id",
@@ -717,68 +702,6 @@
       control.value = "";
       missing.push(`${description} is not currently approved.`);
     };
-    const subjectName = typeof matches.subject_name === "string" ? matches.subject_name : "";
-    const subjectSlug = typeof matches.subject_slug === "string" ? matches.subject_slug : "";
-    const subjectId = typeof fields.subject_id === "string" ? fields.subject_id : "";
-    if (subjectName || subjectSlug || subjectId) {
-      matchRequiredSelect(
-        "subject_id",
-        [
-          (option) => Boolean(subjectId && option.value === subjectId),
-          (option) => Boolean(subjectSlug && option.dataset.subjectSlug === subjectSlug),
-          (option) => Boolean(subjectName && option.dataset.subjectName === subjectName),
-        ],
-        subjectName ? `Subject ${subjectName}` : "Saved subject",
-      );
-    }
-    const secondarySubjectName = typeof matches.secondary_subject_name === "string"
-      ? matches.secondary_subject_name
-      : "";
-    const secondarySubjectSlug = typeof matches.secondary_subject_slug === "string"
-      ? matches.secondary_subject_slug
-      : "";
-    const secondarySubjectId = typeof fields.subject_2_id === "string"
-      ? fields.subject_2_id
-      : "";
-    if (secondarySubjectName || secondarySubjectSlug || secondarySubjectId) {
-      matchRequiredSelect(
-        "subject_2_id",
-        [
-          (option) => Boolean(secondarySubjectId && option.value === secondarySubjectId),
-          (option) => Boolean(
-            secondarySubjectSlug && option.dataset.subjectSlug === secondarySubjectSlug
-          ),
-          (option) => Boolean(
-            secondarySubjectName && option.dataset.subjectName === secondarySubjectName
-          ),
-        ],
-        secondarySubjectName ? `Subject ${secondarySubjectName}` : "Saved second subject",
-      );
-    }
-    const tertiarySubjectName = typeof matches.tertiary_subject_name === "string"
-      ? matches.tertiary_subject_name
-      : "";
-    const tertiarySubjectSlug = typeof matches.tertiary_subject_slug === "string"
-      ? matches.tertiary_subject_slug
-      : "";
-    const tertiarySubjectId = typeof fields.subject_3_id === "string"
-      ? fields.subject_3_id
-      : "";
-    if (tertiarySubjectName || tertiarySubjectSlug || tertiarySubjectId) {
-      matchRequiredSelect(
-        "subject_3_id",
-        [
-          (option) => Boolean(tertiarySubjectId && option.value === tertiarySubjectId),
-          (option) => Boolean(
-            tertiarySubjectSlug && option.dataset.subjectSlug === tertiarySubjectSlug
-          ),
-          (option) => Boolean(
-            tertiarySubjectName && option.dataset.subjectName === tertiarySubjectName
-          ),
-        ],
-        tertiarySubjectName ? `Subject ${tertiarySubjectName}` : "Saved third subject",
-      );
-    }
     const compositionMode = ["duo", "trio"].includes(fields.composition_mode)
       ? fields.composition_mode : "single";
     const compositionControl = form.querySelector(
@@ -2401,6 +2324,11 @@
     // final form state synchronously so an immediate Queue click cannot retain
     // an older debounced draft after navigation.
     form.addEventListener("submit", flush);
+    // A quick page switch can happen before the debounce timer fires.
+    // Never resurrect a cleared or already submitted draft.
+    window.addEventListener("pagehide", () => {
+      if (timer !== null) flush();
+    });
     if (form.dataset.automationDraftRestored === "true") {
       setStatus("Draft restored from this device.", "success");
     }
@@ -2693,6 +2621,11 @@
       const outputState = renderOutput(payload.outputs);
       const archiveState = renderArchive(payload.archive);
       const megaState = renderMega(payload.mega);
+      const states = {outputs: outputState, zip: archiveState, mega: megaState};
+      document.querySelectorAll("[data-export-state]").forEach((label) => {
+        const state = states[label.dataset.exportState];
+        if (typeof state === "string") label.textContent = state.replaceAll("_", " ");
+      });
       const patreonState = renderPublicationDestination(
         payload.patreon,
         patreonStatus,
@@ -2957,6 +2890,27 @@
     });
   }
 
+  // Import is additive: never discard existing presets or change their IDs.
+  const appendImportedPresets = (current, incoming) => {
+    const ids = new Set(current.map((item) => item.id));
+    const names = new Set(current.map((item) => item.name.toLowerCase()));
+    const copies = incoming.map((item) => {
+      let id = item.id;
+      let name = item.name.trim();
+      let suffix = 2;
+      while (ids.has(id)) id = `${item.id}-${suffix++}`;
+      suffix = 2;
+      while (names.has(name.toLowerCase())) {
+        const tag = ` (${suffix++})`;
+        name = item.name.trim().slice(0, 80 - tag.length) + tag;
+      }
+      ids.add(id);
+      names.add(name.toLowerCase());
+      return {...item, id, name};
+    });
+    return [...copies, ...current];
+  };
+
   function initializeAutomationPresets() {
     const form = document.querySelector("[data-automation-form]");
     const manager = document.querySelector("[data-automation-presets]");
@@ -3089,7 +3043,7 @@
         } : {}),
         updated_at: new Date().toISOString(),
       };
-      const nextPresets = [saved, ...presets.filter((preset) => preset.id !== id)].slice(0, 30);
+      const nextPresets = [saved, ...presets.filter((preset) => preset.id !== id)];
       try {
         writeStoredAutomationPresets(nextPresets);
         presets = nextPresets;
@@ -3232,20 +3186,55 @@
               batch_count: batchSummary.batchCount,
               image_count: batchSummary.imageCount,
             }];
-          }).slice(0, 30);
+          });
           if (imported.length === 0) throw new Error("empty preset export");
-          const importedIds = new Set(imported.map((item) => item.id));
-          const importedNames = new Set(imported.map((item) => item.name.toLowerCase()));
-          const nextPresets = [
-            ...imported,
-            ...presets.filter(
-              (item) => !importedIds.has(item.id) && !importedNames.has(item.name.toLowerCase()),
-            ),
-          ].slice(0, 30);
-          writeStoredAutomationPresets(nextPresets);
-          presets = nextPresets;
-          render(imported[0].id);
-          setStatus(`${imported.length} preset${imported.length === 1 ? "" : "s"} imported.`, "success");
+          const dialog = manager.querySelector("[data-preset-import-dialog]");
+          const choices = dialog.querySelector("[data-import-choices]");
+          const all = dialog.querySelector("[data-import-all]");
+          const apply = dialog.querySelector("[data-import-apply]");
+          const boxes = imported.map((item) => {
+            const row = document.createElement("label");
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.checked = imported.length === 1;
+            const size = item.batch_plan ? `${item.image_count} images` : "settings only";
+            row.append(box, document.createTextNode(`${item.name} · ${size}`));
+            choices.append(row);
+            return box;
+          });
+          const update = () => {
+            const count = boxes.filter((box) => box.checked).length;
+            all.checked = count === boxes.length;
+            all.indeterminate = count > 0 && !all.checked;
+            apply.disabled = count === 0;
+            apply.textContent = count ? `Import ${count}` : "Import selected";
+          };
+          choices.onchange = update;
+          all.onchange = () => {
+            boxes.forEach((box) => { box.checked = all.checked; });
+            update();
+          };
+          dialog.querySelector("[data-import-cancel]").onclick = () => dialog.close();
+          dialog.onclose = () => {
+            choices.replaceChildren();
+            choices.onchange = all.onchange = apply.onclick = null;
+          };
+          apply.onclick = () => {
+            const selected = imported.filter((_, i) => boxes[i].checked);
+            if (!selected.length) return;
+            try {
+              const next = appendImportedPresets(readStoredAutomationPresets(), selected);
+              writeStoredAutomationPresets(next);
+              presets = next;
+              render(next[0].id);
+              setStatus(`Imported ${selected.length}. Select Load to use a preset.`, "success");
+            } catch (_error) {
+              setStatus("Browser storage unavailable or full. Nothing imported.", "warning");
+            }
+            dialog.close();
+          };
+          update();
+          dialog.showModal();
         } catch (_error) {
           setStatus("Choose a valid generation preset export.", "warning");
         }
@@ -3286,7 +3275,7 @@
         if (matches) visible += 1;
       });
       if (status instanceof HTMLOutputElement) {
-        status.textContent = `${visible} automation${visible === 1 ? "" : "s"} shown`;
+        status.textContent = `${visible} set${visible === 1 ? "" : "s"} shown`;
       }
       if (empty instanceof HTMLElement) empty.hidden = visible !== 0;
     };
@@ -3302,11 +3291,25 @@
         render();
       });
     });
-    if (search instanceof HTMLInputElement) search.addEventListener("input", render);
+    if (search instanceof HTMLInputElement) {
+      search.addEventListener("input", render);
+      document.querySelector("[data-clear-search]")?.addEventListener("click", () => {
+        search.value = "";
+        filters[0]?.click();
+        search.focus();
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey
+          && !event.target.closest("input, textarea, select, [contenteditable]")) {
+          event.preventDefault();
+          search.focus();
+        }
+      });
+    }
     render();
   }
 
-  function initializeAssetSorting() {
+  function initializeAssetSorting(initialOrder = "generation") {
     document.querySelectorAll("[data-asset-sort-controls]").forEach((controls) => {
       const targetId = controls.dataset.assetSortTarget || "";
       const grid = document.getElementById(targetId);
@@ -3320,40 +3323,37 @@
         const value = Number.parseInt(card.dataset[name] || "0", 10);
         return Number.isFinite(value) ? value : 0;
       };
-      const compareQuality = (left, right) => (
-        numberFrom(left, "qualityOrder") - numberFrom(right, "qualityOrder")
-      );
       const compareGeneration = (left, right) => (
         numberFrom(left, "batchIndex") - numberFrom(right, "batchIndex")
         || numberFrom(left, "batchImageNumber") - numberFrom(right, "batchImageNumber")
-        || compareQuality(left, right)
+        || numberFrom(left, "rank") - numberFrom(right, "rank")
       );
 
       const render = (order) => {
-        const compare = order === "generation" ? compareGeneration : compareQuality;
+        const compare = order === "reverse" ? (a, b) => compareGeneration(b, a) : compareGeneration;
         const regular = cards.filter((card) => card.dataset.aiExcluded !== "true").sort(compare);
         const excluded = cards.filter((card) => card.dataset.aiExcluded === "true").sort(compare);
         const excludedHeadings = Array.from(grid.querySelectorAll(".ai-excluded-heading"));
-        regular.forEach((card) => grid.append(card));
-        excludedHeadings.forEach((heading) => grid.append(heading));
-        excluded.forEach((card) => grid.append(card));
+        let cursor = grid.firstElementChild;
+        for (const card of [...regular, ...excludedHeadings, ...excluded]) {
+          if (card !== cursor) grid.insertBefore(card, cursor);
+          else cursor = cursor.nextElementSibling;
+        }
         buttons.forEach((button) => {
           const selected = button.dataset.assetSort === order;
           button.classList.toggle("active", selected);
           button.setAttribute("aria-pressed", String(selected));
         });
         if (status instanceof HTMLOutputElement) {
-          status.textContent = order === "generation"
-            ? "Batch order, then image number"
-            : "Highest quality first";
+          status.textContent = order === "reverse" ? "Last batch first" : "First batch first";
         }
       };
 
       buttons.forEach((button) => {
-        button.addEventListener("click", () => render(button.dataset.assetSort || "quality"));
+        button.addEventListener("click", () => render(button.dataset.assetSort || "generation"));
       });
       controls.hidden = false;
-      render("quality");
+      render(initialOrder === "reverse" ? "reverse" : "generation");
     });
   }
 
@@ -3502,7 +3502,63 @@
     });
   }
 
+  // Keep the entire selection/order index, but build expensive forms only near the viewport.
+  let reviewObserver = null;
+  const hydrateReviewCard = (card) => {
+    if (!card?.hasAttribute("data-review-deferred")) return;
+    const data = card.dataset;
+    const template = card.closest("[data-review-workspace]")?.querySelector(
+      `template[data-review-prototype="${data.reviewPattern}"]`,
+    );
+    if (!template) return;
+    const image = card.querySelector(".asset-preview");
+    const values = {
+      ASSET: data.assetId, RANK: data.rank, NUMBER: data.batchImageNumber,
+      BATCH: data.batchName, WIDTH: image.getAttribute("width"), HEIGHT: image.getAttribute("height"),
+      DOWNLOAD: data.masterDownload, DECISION_KEY: data.decisionKey, X_KEY: data.xKey,
+    };
+    const bind = (value) => value.replace(/__([A-Z_]+)__/g, (original, key) => values[key] ?? original);
+    const fragment = template.content.cloneNode(true);
+    // Only populate DOM values. Batch names, in particular, are never parsed as HTML.
+    const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (node.data.includes("__")) node.data = bind(node.data);
+      } else {
+        for (const attr of node.attributes) {
+          if (attr.value.includes("__")) attr.value = bind(attr.value);
+        }
+      }
+    }
+    const chip = fragment.querySelector("[data-inspected-chip]");
+    if (chip && data.inspected === "true") chip.hidden = false;
+    card.append(fragment);
+    card.removeAttribute("data-review-deferred");
+    reviewObserver?.unobserve(card);
+    bindGenerationDetails(card);
+  };
+
+  function observeReviewCards(root) {
+    reviewObserver?.disconnect();
+    const deferred = root.querySelectorAll("[data-review-deferred]");
+    if (!deferred.length) return;
+    if (typeof IntersectionObserver !== "function") {
+      deferred.forEach(hydrateReviewCard);
+      return;
+    }
+    reviewObserver = new IntersectionObserver((entries) => {
+      entries.forEach(({ target, isIntersecting }) => {
+        if (isIntersecting && target.isConnected) hydrateReviewCard(target);
+      });
+    }, { rootMargin: "900px 0px" });
+    deferred.forEach((card) => reviewObserver.observe(card));
+  }
+
+  let bulkBindings;
   function initializeBulkReview() {
+    bulkBindings?.abort();
+    bulkBindings = new AbortController();
     const form = document.querySelector("#bulk-action-form, [data-bulk-action-form]");
     if (!form) return;
     const selectionRoot = form.closest("[data-review-workspace]") || document;
@@ -3654,8 +3710,8 @@
           }
         }
         lastClickedCheckbox = checkbox;
-      });
-      checkbox.addEventListener("change", updateSelection);
+      }, { signal: bulkBindings.signal });
+      checkbox.addEventListener("change", updateSelection, { signal: bulkBindings.signal });
     });
     document.querySelectorAll("[data-select-all]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -3832,6 +3888,65 @@
     };
   };
 
+  // Update the workspace chrome and changed cards without detaching the grid.
+  // Never reuse controls across task, asset or server-rendered policy changes.
+  const patchReviewGrid = (workspace, nextWorkspace) => {
+    const grid = workspace.querySelector("[data-review-grid]");
+    const next = nextWorkspace.querySelector("[data-review-grid]");
+    if (!grid || !next || !grid.dataset.reviewTaskId || grid.dataset.reviewTaskId !== next.dataset.reviewTaskId
+      || grid.parentElement !== workspace || next.parentElement !== nextWorkspace
+      || grid.querySelector(".ai-excluded-heading") || next.querySelector(".ai-excluded-heading")) return false;
+    const cards = new Map(Array.from(grid.querySelectorAll("[data-review-asset]"), (card) => [card.id, card]));
+    const incoming = Array.from(next.querySelectorAll("[data-review-asset]"));
+    if (!cards.size || incoming.length !== cards.size || !incoming.every((item) => {
+      const current = cards.get(item.id);
+      return current && current.dataset.assetViewUrl === item.dataset.assetViewUrl
+        && current.dataset.assetPreviewUrl === item.dataset.assetPreviewUrl;
+    })) return false;
+
+    const lock = nextWorkspace.dataset.reviewLockVersion;
+    const csrf = nextWorkspace.querySelector('input[name="csrf_token"]')?.value;
+    const hydrate = [];
+    for (const item of incoming) {
+      const card = cards.get(item.id);
+      const old = card.dataset;
+      const fresh = item.dataset;
+      if (fresh.reviewPattern && fresh.reviewPattern === old.reviewPattern
+        && old.decision === fresh.decision && old.selectedForX === fresh.selectedForX
+        && old.masterDownload === fresh.masterDownload && old.rank === fresh.rank
+        && old.assetLabel === fresh.assetLabel && old.inspected === fresh.inspected) {
+        old.decisionKey = fresh.decisionKey;
+        old.xKey = fresh.xKey;
+        if (!card.hasAttribute("data-review-deferred")) {
+          for (const form of card.querySelectorAll("form")) {
+            const fields = form.elements;
+            if (fields.csrf_token && csrf) fields.csrf_token.value = csrf;
+            if (fields.expected_lock_version) fields.expected_lock_version.value = lock;
+            if (fields.idempotency_key) fields.idempotency_key.value = form.matches("[data-x-selection-form]")
+              ? fresh.xKey : fresh.decisionKey;
+          }
+        }
+        const checkbox = card.querySelector("[data-asset-select]");
+        if (checkbox) checkbox.checked = false;
+        continue;
+      }
+
+      const image = card.querySelector(".asset-preview");
+      if (image) item.querySelector(".asset-preview")?.replaceWith(image);
+      if (!card.hasAttribute("data-review-deferred")) hydrate.push(item);
+      card.replaceWith(item);
+    }
+    const density = workspace.querySelector("[data-asset-density-controls]");
+    for (const node of Array.from(workspace.childNodes)) {
+      if (node !== grid && node !== density) node.remove();
+    }
+    while (next.previousSibling) workspace.prepend(next.previousSibling);
+    while (next.nextSibling) workspace.append(next.nextSibling);
+    Object.assign(workspace.dataset, nextWorkspace.dataset);
+    hydrate.forEach(hydrateReviewCard);
+    return true;
+  };
+
   const preserveReviewMedia = (workspace, nextWorkspace) => {
     const currentImages = new Map();
     workspace.querySelectorAll("[data-review-asset]").forEach((card) => {
@@ -3866,13 +3981,8 @@
   };
 
   const restoreReviewViewState = (workspace, state) => {
-    initializeAssetSorting();
+    initializeAssetSorting(state.activeSort);
     initializeBulkReview();
-
-    const sortButton = Array.from(workspace.querySelectorAll("[data-asset-sort]")).find(
-      (button) => button.dataset.assetSort === state.activeSort,
-    );
-    if (sortButton instanceof HTMLButtonElement) sortButton.click();
 
     if (!state.clearSelection) {
       state.selectedAssetIds.forEach((assetId) => {
@@ -4124,6 +4234,10 @@
   const applyReviewCardDecision = (card, decision, reason = "") => {
     if (!(card instanceof HTMLElement)) return;
     const previousDecision = card.dataset.decision || "undecided";
+    if (card.hasAttribute("data-review-deferred")) {
+      if (previousDecision === decision && !reason) return;
+      hydrateReviewCard(card);
+    }
     const workspace = card.closest("[data-review-workspace]");
     if (workspace instanceof HTMLElement && previousDecision !== decision) {
       updateReviewCount(workspace, previousDecision, -1);
@@ -4577,11 +4691,11 @@
         const response = await fetch(window.location.href, {
           credentials: "same-origin",
           cache: "no-store",
-          headers: { Accept: "text/html", "X-Requested-With": "fetch" },
+          headers: { Accept: "text/html", "X-Requested-With": "fetch", "X-Review-Patch": "1" },
         });
         if (!response.ok) return false;
         const parsed = new DOMParser().parseFromString(await response.text(), "text/html");
-        const nextWorkspace = parsed.querySelector("[data-review-workspace]");
+        let nextWorkspace = parsed.querySelector("[data-review-workspace]");
         if (!(nextWorkspace instanceof HTMLElement)) return false;
         if (
           state.generation !== generation
@@ -4598,8 +4712,12 @@
           viewState = captureReviewViewState(latestAnchorForm, null);
           viewState.clearSelection = false;
         }
-        preserveReviewMedia(workspace, nextWorkspace);
-        workspace.replaceWith(nextWorkspace);
+        if (patchReviewGrid(workspace, nextWorkspace)) {
+          nextWorkspace = workspace;
+        } else {
+          preserveReviewMedia(workspace, nextWorkspace);
+          workspace.replaceWith(nextWorkspace);
+        }
         if (viewState) restoreReviewViewState(nextWorkspace, viewState);
         bindReviewDecisionWorkspace(nextWorkspace);
         state.lockVersion = integerValue(nextWorkspace.dataset.reviewLockVersion, state.lockVersion);
@@ -4639,6 +4757,7 @@
     if (identity.kind === "complete") return document.querySelector("[data-review-complete-form]");
     if (identity.kind === "cancel") return document.querySelector("[data-review-cancel-form]");
     if (identity.kind === "x") {
+      hydrateReviewCard(document.getElementById(`asset-${identity.assetId}`));
       return Array.from(document.querySelectorAll("[data-x-selection-form]")).find(
         (form) => form.dataset.assetId === identity.assetId,
       ) || null;
@@ -4891,6 +5010,7 @@
           headers: {
             Accept: "text/html",
             "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+            "X-Review-Patch": "1",
             "X-Requested-With": "fetch",
           },
           body,
@@ -4915,7 +5035,7 @@
         }
 
         const parsed = new DOMParser().parseFromString(await response.text(), "text/html");
-        const nextWorkspace = parsed.querySelector("[data-review-workspace]");
+        let nextWorkspace = parsed.querySelector("[data-review-workspace]");
         if (!(nextWorkspace instanceof HTMLElement)) {
           actionFailure = "navigation";
           persistSamePageScroll();
@@ -4923,8 +5043,12 @@
           return;
         }
 
-        preserveReviewMedia(workspace, nextWorkspace);
-        workspace.replaceWith(nextWorkspace);
+        if (patchReviewGrid(workspace, nextWorkspace)) {
+          nextWorkspace = workspace;
+        } else {
+          preserveReviewMedia(workspace, nextWorkspace);
+          workspace.replaceWith(nextWorkspace);
+        }
         restoreReviewViewState(nextWorkspace, viewState);
         const state = bindReviewDecisionWorkspace(nextWorkspace);
         if (state) {
@@ -5102,11 +5226,6 @@
       ]);
       return Object.keys(selected).length > 0 ? selected : null;
     });
-    const subjects = safeArray(value.subjects, (item) => {
-      const selected = safeFields(item, ["name", "canonical_age"]);
-      return Object.keys(selected).length > 0 ? selected : null;
-    });
-
     return {
       available: true,
       asset: safeFields(value.asset, ["id", "width", "height", "image_format", "sha256"]),
@@ -5122,7 +5241,6 @@
       batch: value.batch === null
         ? null
         : safeFields(value.batch, ["index", "name", "image_offset", "image_count"]),
-      subjects,
       composition,
       prompts,
       sampling: safeFields(value.sampling, [
@@ -5478,9 +5596,6 @@
         weight: hasDisplayValue(lora.weight) ? String(lora.weight) : "1",
       })),
       matches: {
-        subject_name: details.subjects[0]?.name || "",
-        secondary_subject_name: details.subjects[1]?.name || "",
-        tertiary_subject_name: details.subjects[2]?.name || "",
         checkpoint_name: details.checkpoint.name || "",
         checkpoint_sha256: details.checkpoint.sha256 || "",
         workflow_name: details.workflow.name || "",
@@ -5557,6 +5672,7 @@
     const label = "Use in new automation";
     const button = createNode("button", "secondary-button generation-copy-button", label);
     button.type = "button";
+    button.dataset.openNewSet = "";
     button.addEventListener("click", () => {
       try {
         window.sessionStorage.setItem(
@@ -5614,7 +5730,6 @@
       ["Batch", details.batch ? details.batch.name : "Default batch"],
       ["Batch image", batchPosition],
       ["Job image", jobPosition],
-      ["Subject", details.subjects.map((item) => item.name).filter(Boolean).join(", ")],
       ["Composition", (
         details.composition.mode === "trio"
           ? "Three characters (A / B / C)"
@@ -5857,6 +5972,24 @@
     root.querySelectorAll("[data-generation-details]").forEach((panel) => {
       if (initializedGenerationDetails.has(panel)) return;
       initializedGenerationDetails.add(panel);
+      const shortcut = panel.closest("[data-review-asset]")?.querySelector("[data-reuse-in-new-set]");
+      if (shortcut) {
+        shortcut.hidden = false;
+        shortcut.addEventListener("click", async () => {
+          shortcut.disabled = true;
+          shortcut.textContent = "Loading settings…";
+          await loadGenerationDetails(panel);
+          const reuse = panel.querySelector("[data-open-new-set]");
+          if (reuse) reuse.click();
+          else {
+            const details = panel.closest(".review-card-details");
+            if (details) details.open = true;
+            panel.open = true;
+          }
+          shortcut.textContent = "Use in New set";
+          shortcut.disabled = false;
+        });
+      }
       panel.dataset.generationDetailsState ||= "idle";
       panel.addEventListener("toggle", () => {
         if (panel.open) loadGenerationDetails(panel);
@@ -5866,6 +5999,13 @@
 
   function initializeGenerationDetails() {
     bindGenerationDetails();
+    observeReviewCards(document);
+    document.addEventListener("gen-automation:review-card-needed", (event) => {
+      hydrateReviewCard(event.detail?.card);
+    });
+    document.addEventListener("gen-automation:review-updated", (event) => {
+      observeReviewCards(event.detail.root);
+    });
     document.addEventListener("gen-automation:assets-updated", (event) => {
       const root = event.detail && event.detail.root;
       bindGenerationDetails(root || document);
@@ -6095,6 +6235,7 @@
     let timer = null;
     let networkFailures = 0;
     let terminalAfterRefresh = false;
+    let lastGenerated = -1;
     let stopped = false;
     let refreshing = false;
     let refreshRequested = false;
@@ -6222,7 +6363,7 @@
         createNode(
           "p",
           "muted live-generation-asset-meta",
-          `Verified raw master · ${detailParts.join(" · ")} · ranking pending`,
+          `Verified raw master · ${detailParts.join(" · ")}`,
         ),
       );
       const details = createGenerationDetails(asset);
@@ -6338,6 +6479,9 @@
         schedule(10_000);
         return;
       }
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+      const terminalRequest = terminalAfterRefresh;
       refreshing = true;
       try {
         const url = new URL(panel.dataset.liveAssetsUrl, window.location.href);
@@ -6383,7 +6527,7 @@
           return;
         }
         immediatePages = 0;
-        if (payload.complete === true || terminalAfterRefresh) {
+        if (payload.complete === true || terminalRequest) {
           stopWithMessage(
             assets.size > 0
               ? `All ${assets.size} available images are shown. Ranking may still be finishing.`
@@ -6391,7 +6535,9 @@
           );
           return;
         }
-        schedule(positiveInteger(payload.poll_after_ms, 3_000));
+        // The progress feed drives preview updates. Keep a slow reconciliation
+        // for delayed commits and pages without a progress feed.
+        schedule(lastGenerated > assets.size ? 5_000 : 30_000);
       } catch (_error) {
         immediatePages = 0;
         networkFailures += 1;
@@ -6414,16 +6560,17 @@
         expected = nextExpected;
         renderCount();
       }
-      if (detail.terminal === true) {
-        terminalAfterRefresh = true;
-        refresh();
-      }
+      const generated = Math.max(0, integerValue(detail.generated, 0));
+      const advanced = generated > lastGenerated && generated > assets.size;
+      lastGenerated = generated;
+      if (detail.terminal === true) terminalAfterRefresh = true;
+      if (terminalAfterRefresh || (advanced && !networkFailures)) refresh();
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") refresh();
     });
     renderCount();
-    window.setTimeout(refresh, 500);
+    timer = window.setTimeout(refresh, 500);
   }
 
   function initializeGenerationProgress() {
@@ -6447,7 +6594,6 @@
     const detail = panel.querySelector("[data-progress-detail]");
     const jobCount = panel.querySelector("[data-progress-job-count]");
     const activeJobs = panel.querySelector("[data-progress-active-jobs]");
-    const scoringCount = panel.querySelector("[data-progress-scoring-count]");
     const errorBox = panel.querySelector("[data-progress-error]");
     const nextLink = panel.querySelector("[data-progress-next]");
     const releasePhase = document.querySelector("[data-progress-release-phase]");
@@ -6573,11 +6719,6 @@
         jobCount.textContent = jobSummary.join(" · ");
       }
       if (activeJobs) activeJobs.textContent = String(safeCount(payload.jobs.active));
-      if (scoringCount) {
-        scoringCount.textContent = isRecord(payload.scoring)
-          ? `${safeCount(payload.scoring.completed)} / ${safeCount(payload.scoring.total)}`
-          : "Not started";
-      }
       if (releasePhase && typeof payload.phase === "string") {
         releasePhase.textContent = payload.phase.replaceAll("_", " ");
       }
@@ -6768,7 +6909,6 @@
       const characterControls = [
         {
           key: "a",
-          subject: namedControl(form, "subject_id"),
           prompt: namedControl(form, "character_a_prompt"),
           pose: namedControl(form, "character_a_pose_prompt"),
           negative: namedControl(form, "character_a_negative_prompt"),
@@ -6776,7 +6916,6 @@
         },
         {
           key: "b",
-          subject: namedControl(form, "subject_2_id"),
           prompt: namedControl(form, "character_b_prompt"),
           pose: namedControl(form, "character_b_pose_prompt"),
           negative: namedControl(form, "character_b_negative_prompt"),
@@ -6784,7 +6923,6 @@
         },
         {
           key: "c",
-          subject: namedControl(form, "subject_3_id"),
           prompt: namedControl(form, "character_c_prompt"),
           pose: namedControl(form, "character_c_pose_prompt"),
           negative: namedControl(form, "character_c_negative_prompt"),
@@ -6799,9 +6937,8 @@
           || !(isolation instanceof HTMLSelectElement)
           || !(quality instanceof HTMLSelectElement)
           || !(sharedPrompt instanceof HTMLTextAreaElement)
-          || characterControls.some(({ subject, prompt, pose, negative }) => (
-            !(subject instanceof HTMLSelectElement)
-            || !(prompt instanceof HTMLTextAreaElement)
+          || characterControls.some(({ prompt, pose, negative }) => (
+            !(prompt instanceof HTMLTextAreaElement)
             || !(pose instanceof HTMLTextAreaElement)
             || !(negative instanceof HTMLTextAreaElement)
           ))) return;
@@ -6834,8 +6971,6 @@
       const capabilityStatus = builder.querySelector("[data-duo-capability-status]");
       const compositionStatus = builder.querySelector("[data-composition-status]");
       const swap = builder.querySelector("[data-swap-characters]");
-      const firstSide = builder.querySelector("[data-character-side-a]");
-      const firstPosition = builder.querySelector("[data-character-position-a]");
 
       const activeMode = () => {
         const checked = modeControls.find((control) => (
@@ -6848,12 +6983,6 @@
       const activeCharacters = (mode = activeMode()) => (
         mode === "trio" ? characterControls : mode === "duo" ? characterControls.slice(0, 2) : []
       );
-      const selectedSubjectName = (control) => {
-        if (!control.value) return "";
-        return control.selectedOptions.item(0)?.dataset.subjectName
-          || control.selectedOptions.item(0)?.textContent?.split(" · ")[0].trim()
-          || "";
-      };
       const selectedWorkflow = () => workflow.selectedOptions.item(0);
       const capabilities = () => {
         const option = selectedWorkflow();
@@ -6895,15 +7024,8 @@
         workflow.dispatchEvent(new Event("change", { bubbles: true }));
         return true;
       };
-      const setAutomaticPrompt = ({ prompt, subject }) => {
-        const previous = prompt.dataset.automaticCharacterPrompt || "";
-        const suggested = selectedSubjectName(subject);
-        if (!prompt.value.trim() || prompt.value === previous) prompt.value = suggested;
-        prompt.dataset.automaticCharacterPrompt = suggested;
-      };
       const cacheMultiContract = () => {
-        characterControls.forEach(({ key, subject, prompt, pose, negative }) => {
-          builder.dataset[`controlledSubject${key}`] = subject.value;
+        characterControls.forEach(({ key, prompt, pose, negative }) => {
           builder.dataset[`controlledPrompt${key}`] = prompt.value;
           builder.dataset[`controlledPose${key}`] = pose.value;
           builder.dataset[`controlledNegative${key}`] = negative.value;
@@ -6912,11 +7034,7 @@
         builder.dataset.controlledCamera = camera.value;
       };
       const restoreMultiContract = () => {
-        characterControls.forEach((character) => {
-          const { key, subject, prompt, pose, negative } = character;
-          if (!subject.value && builder.dataset[`controlledSubject${key}`]) {
-            subject.value = builder.dataset[`controlledSubject${key}`];
-          }
+        characterControls.forEach(({ key, prompt, pose, negative }) => {
           [
             [prompt, `controlledPrompt${key}`],
             [pose, `controlledPose${key}`],
@@ -6934,8 +7052,7 @@
       };
       const clearMultiContractForSingle = () => {
         cacheMultiContract();
-        characterControls.forEach(({ key, subject, prompt, pose, negative }) => {
-          if (key !== "a") subject.value = "";
+        characterControls.forEach(({ prompt, pose, negative }) => {
           prompt.value = "";
           pose.value = "";
           negative.value = "";
@@ -6996,17 +7113,11 @@
         const texts = characters.map(({ prompt, pose }) => (
           normalizedWords(`${prompt.value}\n${pose.value}`)
         ));
-        const subjects = characters.map(({ subject }) => normalizedWords(
-          selectedSubjectName(subject),
-        ));
         const sharedPromptControls = [
           sharedPrompt,
           ...Array.from(form.querySelectorAll('[data-batch-field="prompt"]'))
             .filter((control) => control instanceof HTMLTextAreaElement),
         ];
-        const sharedText = normalizedWords(
-          sharedPromptControls.map((control) => control.value).join("\n"),
-        );
         characters.forEach(({ key }, index) => {
           characters.slice(index + 1).forEach((other, otherOffset) => {
             const otherIndex = index + otherOffset + 1;
@@ -7014,15 +7125,6 @@
               warnings.push(`${key.toUpperCase()} and ${other.key.toUpperCase()} prompts are identical`);
             }
           });
-          characters.forEach((other, otherIndex) => {
-            if (otherIndex !== index && subjects[otherIndex].length >= 3
-                && texts[index].includes(subjects[otherIndex])) {
-              warnings.push(`${key.toUpperCase()} mentions ${other.key.toUpperCase()}'s approved identity`);
-            }
-          });
-          if (subjects[index].length >= 3 && sharedText.includes(subjects[index])) {
-            warnings.push(`the shared prompt mentions ${key.toUpperCase()}'s approved identity`);
-          }
         });
         const populationTokens = Array.from(new Set(
           sharedPromptControls.map((control) => control.value).join("\n").toLowerCase().match(
@@ -7095,27 +7197,11 @@
         characterB.card.hidden = !multi;
         characterC.card.hidden = !trio;
         promptFields.forEach((node) => { node.hidden = !multi; });
-        if (firstSide) firstSide.textContent = multi ? "Character A" : "Character";
-        if (firstPosition instanceof HTMLElement) firstPosition.hidden = !multi;
-        characterB.subject.disabled = !multi;
-        characterC.subject.disabled = !trio;
-        characterControls.forEach(({ key, subject, prompt }) => {
-          const subjectActive = key === "a" || (multi && (key !== "c" || trio));
+        characterControls.forEach(({ key, prompt }) => {
           const contractActive = multi && (key !== "c" || trio);
-          subject.required = subjectActive;
           prompt.required = contractActive;
           prompt.disabled = !contractActive;
         });
-        const characters = activeCharacters(mode);
-        const selectedIds = characters.map(({ subject }) => subject.value).filter(Boolean);
-        const duplicateSubjects = selectedIds.length !== new Set(selectedIds).size;
-        characters.forEach(({ subject }) => {
-          subject.setCustomValidity(
-            duplicateSubjects ? `Choose ${trio ? "three" : "two"} different approved characters.` : "",
-          );
-        });
-        characterControls.filter((item) => !characters.includes(item))
-          .forEach(({ subject }) => subject.setCustomValidity(""));
         modeControls.forEach((control) => {
           control.setCustomValidity(
             !modeCompatible
@@ -7175,13 +7261,11 @@
         if (compositionStatus) {
           compositionStatus.textContent = !modeCompatible
             ? `Select a compatible ${trio ? "trio" : mode === "duo" ? "duo" : "single-character"} workflow before queueing.`
-            : duplicateSubjects
-              ? `${trio ? "A, B, and C" : "A and B"} must use different approved subjects.`
-              : multi
-                ? `${trio ? "A, B, and C" : "A and B"} own separate identity and pose contracts; the preflight below checks obvious cross-slot conflicts.`
-                : "";
+            : multi
+              ? "Use separate identity and pose prompts for each character."
+              : "";
           compositionStatus.className = `composition-status${
-            !modeCompatible || duplicateSubjects ? " warning" : ""
+            !modeCompatible ? " warning" : ""
           }`;
         }
         renderLint();
@@ -7194,9 +7278,6 @@
         if (nextMode !== previousMode) {
           if (previousMode === "single" && nextMode !== "single") restoreMultiContract();
           if (previousMode !== "single" && nextMode === "single") clearMultiContractForSingle();
-          if (nextMode !== "single") {
-            activeCharacters(nextMode).forEach(setAutomaticPrompt);
-          }
           selectWorkflowForMode(nextMode);
           previousMode = nextMode;
         }
@@ -7217,33 +7298,21 @@
         if (event.target instanceof HTMLTextAreaElement
             && event.target.matches('[data-batch-field="prompt"]')) renderLint();
       });
-      characterControls.forEach((character) => {
-        character.subject.addEventListener("change", () => {
-          if (activeCharacters().includes(character)) setAutomaticPrompt(character);
-          render();
-        });
-      });
       if (swap instanceof HTMLButtonElement && swap.dataset.duoSwapBound !== "true") {
         swap.dataset.duoSwapBound = "true";
         swap.addEventListener("click", () => {
           const values = {
-            subject: characterA.subject.value,
             prompt: characterA.prompt.value,
             pose: characterA.pose.value,
             negative: characterA.negative.value,
           };
-          characterA.subject.value = characterB.subject.value;
           characterA.prompt.value = characterB.prompt.value;
           characterA.pose.value = characterB.pose.value;
           characterA.negative.value = characterB.negative.value;
-          characterB.subject.value = values.subject;
           characterB.prompt.value = values.prompt;
           characterB.pose.value = values.pose;
           characterB.negative.value = values.negative;
-          characterA.prompt.dataset.automaticCharacterPrompt = selectedSubjectName(characterA.subject);
-          characterB.prompt.dataset.automaticCharacterPrompt = selectedSubjectName(characterB.subject);
-          [characterA, characterB].forEach(({ subject, prompt, pose, negative }) => {
-            subject.dispatchEvent(new Event("change", { bubbles: true }));
+          [characterA, characterB].forEach(({ prompt, pose, negative }) => {
             [prompt, pose, negative].forEach((control) => (
               control.dispatchEvent(new Event("input", { bubbles: true }))
             ));
@@ -7252,7 +7321,6 @@
         });
       }
       builder.dataset.duoInitialized = "true";
-      if (previousMode !== "single") activeCharacters(previousMode).forEach(setAutomaticPrompt);
       render();
     });
   };
@@ -7426,7 +7494,7 @@
       "detailer_feather", "duo_contract_version",
     ]);
     const profileNames = [
-      "subject_id", "subject_2_id", "composition_mode", "character_a_prompt",
+      "composition_mode", "character_a_prompt",
       "character_b_prompt", "duo_contract_version", "composition_preset_id",
       "character_a_negative_prompt", "character_b_negative_prompt", "duo_isolation_mode",
       "duo_quality_mode", "interaction_prompt", "camera_prompt", "checkpoint_id",
@@ -7502,9 +7570,7 @@
         workflowOption?.dataset.regionalPrompting !== "true"
         && workflowOption?.dataset.duoContractV2 !== "true"
       ) : (
-        variant.subject_2_id.length > 0
-        && variant.subject_id !== variant.subject_2_id
-        && variant.character_a_prompt.trim().length > 0
+        variant.character_a_prompt.trim().length > 0
         && variant.character_b_prompt.trim().length > 0
         && ((contractVersion === 1
           && workflowOption?.dataset.regionalPrompting === "true") || (
@@ -7521,7 +7587,6 @@
       );
       return variant.label.length > 0
       && variant.prompt.trim().length > 0
-      && variant.subject_id.length > 0
       && variant.checkpoint_id.length > 0
       && variant.workflow_id.length > 0
       && compositionValid

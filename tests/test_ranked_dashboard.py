@@ -563,7 +563,7 @@ def test_raw_master_access_is_least_privilege_without_eager_signing(
             canonical = client.get(f"/dashboard/releases/{RELEASE_ID}")
 
     assert index.status_code == 200
-    assert "2 ranked masters" in index.text
+    assert "2 images" in index.text
     assert "no-store" in detail.headers["cache-control"]
     if may_view_raw_masters:
         assert detail.status_code == 200
@@ -585,6 +585,27 @@ def test_raw_master_access_is_least_privilege_without_eager_signing(
         assert store.calls == []
         assert "frozen/private-master" not in detail.text
         assert "exact-version" not in detail.text
+
+
+def test_library_search_paging_and_preserved_output_counts(tmp_path: Path) -> None:
+    settings = _settings(tmp_path / "studio-library.db")
+    asyncio.run(_seed_release(settings, completed_run=False))
+    store = RecordingObjectStore()
+    app = create_app(settings)
+    with TestClient(app, base_url="http://testserver") as client:
+        app.state.object_store = store
+        page = client.get("/dashboard", params={"q": "NIGHT"})
+        assert page.status_code == 200
+        assert "Night set" in page.text
+        assert "2 / 2" in page.text
+        assert "Preparing review" in page.text
+        assert f"/dashboard/releases/{RELEASE_ID}/status" in page.text
+        assert "No sets found" in client.get("/dashboard?page=2").text
+        assert "No sets found" in client.get("/dashboard", params={"q": "%"}).text
+        assert "Night set" in client.get("/dashboard", params={"q": "art project"}).text
+        assert client.get("/dashboard?page=0").status_code == 422
+        assert "current/mutated" not in page.text
+        assert store.calls == []
 
 
 def test_ranked_dashboard_orders_assets_and_uses_stable_private_routes(
@@ -618,7 +639,7 @@ def test_ranked_dashboard_orders_assets_and_uses_stable_private_routes(
         detail = client.get(f"/dashboard/releases/{RELEASE_ID}")
 
     assert index.status_code == 200
-    assert "2 ranked masters" in index.text
+    assert "2 images" in index.text
     assert f"/dashboard/releases/{RELEASE_ID}" in index.text
     assert bootstrap.status_code == 200
     assert "data-review-bootstrap" in bootstrap.text
@@ -631,12 +652,12 @@ def test_ranked_dashboard_orders_assets_and_uses_stable_private_routes(
     assert "data-review-workspace" in detail.text
     assert detail.text.index("#1") < detail.text.index("#2")
     assert detail.text.index(str(ASSET_B_ID)) < detail.text.index(str(ASSET_A_ID))
-    assert "90.0%" in detail.text
-    assert "70.0%" in detail.text
+    assert "90.0%" not in detail.text
+    assert "70.0%" not in detail.text
     assert "1024" in detail.text
     assert "1536" in detail.text
     assert "Download exact raw master" in detail.text
-    assert "Quality state: scored" in detail.text
+    assert "Quality state: scored" not in detail.text
     assert 'data-asset-sort="generation"' in detail.text
     assert 'data-batch-image-number="2"' in detail.text
     assert 'data-batch-image-number="1"' in detail.text
@@ -676,8 +697,8 @@ def test_missing_or_incomplete_ranking_fails_clearly_without_signing(
         missing = client.get(f"/dashboard/releases/{RELEASE_ID}")
 
     assert missing.status_code == 409
-    assert "Ranking not ready" in missing.text
-    assert "no completed ranking" in missing.text
+    assert "Review not ready" in missing.text
+    assert "Check generation progress" in missing.text
     assert missing_store.calls == []
 
     incomplete_settings = _settings(tmp_path / "incomplete.db")
@@ -689,6 +710,6 @@ def test_missing_or_incomplete_ranking_fails_clearly_without_signing(
         incomplete = client.get(f"/dashboard/releases/{RELEASE_ID}")
 
     assert incomplete.status_code == 409
-    assert "Ranking not ready" in incomplete.text
-    assert "no completed ranking" in incomplete.text
+    assert "Review not ready" in incomplete.text
+    assert "Check generation progress" in incomplete.text
     assert incomplete_store.calls == []

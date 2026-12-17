@@ -522,6 +522,21 @@ def test_generation_details_selects_exact_output_and_returns_only_safe_fields(
         assert forbidden not in serialized
 
 
+def test_prompt_only_generation_details_need_no_character_metadata(client: TestClient) -> None:
+    client.portal.call(_seed_generation_details, client)
+    parameters = _duo_job_parameters()
+    del parameters["subjects"]
+    client.portal.call(_replace_job_parameters, client, parameters)
+
+    response = client.get(f"/dashboard/assets/{ASSET_ID}/generation-details")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["available"] is True
+    assert payload["composition"] == {"mode": "duo"}
+    assert "subjects" not in payload
+
+
 def test_generation_details_exposes_source_and_resolved_duo_character_prompts(
     client: TestClient,
 ) -> None:

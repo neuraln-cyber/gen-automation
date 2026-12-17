@@ -135,15 +135,6 @@ async def list_available_raw_masters(
     if release_version_id is None:
         raise ProgressiveAssetNotFoundError("release was not found")
 
-    release_jobs = list(
-        (
-            await session.scalars(
-                select(GenerationJob).where(GenerationJob.release_version_id == release_version_id)
-            )
-        ).all()
-    )
-    queue_offsets = generation_queue_offsets(release_jobs)
-
     query = (
         select(Asset, GenerationJob)
         .join(GenerationJob, GenerationJob.id == Asset.generation_job_id)
@@ -170,6 +161,19 @@ async def list_available_raw_masters(
     )
     has_more = len(rows) > limit
     page_rows = rows[:limit]
+    if not page_rows:
+        return AvailableRawMasterPage(
+            release_id=release_id, assets=(), next_cursor=cursor, has_more=False
+        )
+
+    release_jobs = list(
+        (
+            await session.scalars(
+                select(GenerationJob).where(GenerationJob.release_version_id == release_version_id)
+            )
+        ).all()
+    )
+    queue_offsets = generation_queue_offsets(release_jobs)
     assets: list[AvailableRawMaster] = []
     last_cursor = decoded_cursor
     for asset, job in page_rows:

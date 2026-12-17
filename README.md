@@ -73,8 +73,8 @@ canaries remain deployment work. See:
 4. Automated ranking narrows the review queue but never silently destroys work.
 5. Publication is idempotent, auditable, and requires explicit approval.
 6. Credentials are injected at deployment time and never committed.
-7. Generation is restricted to lawful, clearly adult subjects and approved model
-   licenses.
+7. Operators are responsible for lawful, clearly adult subject matter.
+   Model licences and workflow integrity are checked at planning and dispatch.
 
 ## Development
 

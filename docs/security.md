@@ -1,10 +1,12 @@
 # Security and trust boundaries
 
-## Content and legal gate
+## Content and operator responsibilities
 
-Generation must fail closed unless:
+New Set and Experiment Lab use prompts, not a character registry. Planning
+and dispatch check model licences and workflow integrity. Frozen v1/v2
+releases retain their original evidence checks. The operator must ensure:
 
-- every depicted character is present in an approved, clearly-adult allowlist;
+- all depicted characters are clearly adult;
 - no subject is canonically minor, minor-presenting, age-ambiguous, or an
   "aged-up" version of a minor;
 - no real-person sexual likeness is used without documented consent;

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -381,17 +381,25 @@ async def dashboard_index(
     request: Request,
     session: Session,
     principal: ReleaseReader,
+    page: Annotated[int, Query(ge=1, le=1000000)] = 1,
+    q: Annotated[str, Query(max_length=300)] = "",
 ) -> Response:
-    releases = await list_dashboard_releases(session)
+    page_size = 100
+    releases = await list_dashboard_releases(
+        session, limit=page_size + 1, offset=page_size * (page - 1), search=q.strip()
+    )
     return _secure_response(
         request,
         templates.TemplateResponse(
             request=request,
             name="dashboard/index.html",
             context={
-                "page_title": "Ranked releases",
+                "page_title": "My sets",
                 "principal": principal,
-                "releases": releases,
+                "releases": releases[:page_size],
+                "page": page,
+                "search_query": q.strip(),
+                "has_older": len(releases) > page_size,
             },
         ),
     )
@@ -431,8 +439,8 @@ async def dashboard_release_detail(
             request,
             principal=principal,
             status_code=status.HTTP_409_CONFLICT,
-            heading="Ranking not ready",
-            message="The current release version has no completed ranking yet.",
+            heading="Review not ready",
+            message="This set is not ready for review yet. Check generation progress.",
         )
 
     # The release URL is the canonical workspace.  Once the idempotent review
@@ -521,7 +529,7 @@ async def dashboard_create_review_task(
             principal,
             status_code=status.HTTP_409_CONFLICT,
             heading="Review could not be opened",
-            message="A completed ranking is required before review can begin.",
+            message="The saved images must be ready before review can begin.",
         )
     expected_key = review_form_idempotency_key(
         settings,

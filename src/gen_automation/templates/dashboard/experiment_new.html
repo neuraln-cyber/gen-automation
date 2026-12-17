@@ -143,7 +143,7 @@
             Composition
             <select name="composition_mode" data-experiment-composition>
               <option value="single" {% if form_values['composition_mode'] != 'duo' %}selected{% endif %}>One character</option>
-              <option value="duo" {% if form_values['composition_mode'] == 'duo' %}selected{% endif %} {% if options.subjects|length < 2 %}disabled{% endif %}>Two characters</option>
+              <option value="duo" {% if form_values['composition_mode'] == 'duo' %}selected{% endif %}>Two characters</option>
             </select>
           </label>
           <label>
@@ -189,15 +189,6 @@
           <div class="character-composition-grid">
             <article class="character-composition-card" data-character-card="a">
               <div class="character-card-heading"><strong>Character A</strong><span data-duo-only {% if form_values['composition_mode'] != 'duo' %}hidden{% endif %}>Region A</span></div>
-              <label>
-                Approved subject
-                <select name="subject_id" data-character-subject="a" required>
-                  {% if not options.subjects %}<option value="">No approved subjects</option>{% endif %}
-                  {% for subject in options.subjects %}
-                    <option value="{{ subject.approval_id }}" data-subject-name="{{ subject.name }}" data-subject-slug="{{ subject.slug }}" {% if form_values['subject_id'] == subject.approval_id|string %}selected{% endif %}>{{ subject.name }} &middot; age {{ subject.canonical_age }}</option>
-                  {% endfor %}
-                </select>
-              </label>
               <label class="character-region-prompt" data-character-prompt-field data-duo-only {% if form_values['composition_mode'] != 'duo' %}hidden{% endif %}>
                 A &middot; identity, appearance &amp; pose
                 <textarea name="character_a_prompt" rows="3" maxlength="20000" spellcheck="false" placeholder="adult character A, copper hair, teal jacket, leaning toward camera" data-character-prompt="a" data-danbooru-autocomplete>{{ form_values['character_a_prompt'] }}</textarea>
@@ -207,17 +198,8 @@
                 <textarea name="character_a_negative_prompt" rows="2" maxlength="20000" spellcheck="false" data-character-negative-prompt="a" data-duo-v2-control data-danbooru-autocomplete disabled>{{ form_values.get('character_a_negative_prompt', '') }}</textarea>
               </label>
             </article>
-            <article class="character-composition-card" data-character-card="b" data-experiment-second-subject {% if form_values['composition_mode'] != 'duo' %}hidden{% endif %}>
+            <article class="character-composition-card" data-character-card="b" {% if form_values['composition_mode'] != 'duo' %}hidden{% endif %}>
               <div class="character-card-heading"><strong>Character B</strong><span>Region B</span></div>
-              <label>
-                Approved subject
-                <select name="subject_2_id" data-character-subject="b">
-                  <option value="">Choose character</option>
-                  {% for subject in options.subjects %}
-                    <option value="{{ subject.approval_id }}" data-subject-name="{{ subject.name }}" data-subject-slug="{{ subject.slug }}" {% if form_values['subject_2_id'] == subject.approval_id|string %}selected{% endif %}>{{ subject.name }} &middot; age {{ subject.canonical_age }}</option>
-                  {% endfor %}
-                </select>
-              </label>
               <label class="character-region-prompt">
                 B &middot; identity, appearance &amp; pose
                 <textarea name="character_b_prompt" rows="3" maxlength="20000" spellcheck="false" placeholder="adult character B, indigo braid, ivory coat, upright three-quarter pose" data-character-prompt="b" data-danbooru-autocomplete>{{ form_values['character_b_prompt'] }}</textarea>

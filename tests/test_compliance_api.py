@@ -89,19 +89,19 @@ def _login(client: TestClient, role: AdminRole) -> str:
     return csrf
 
 
-def _subject_payload() -> dict[str, object]:
+def _artifact_payload() -> dict[str, object]:
     return {
-        "slug": "fictional-adult",
-        "display_name": "Fictional Adult",
-        "canonical_source_url": "https://canon.example.test/adult",
-        "canonical_age": 25,
-        "clearly_adult": True,
-        "is_fictional": True,
-        "is_aged_up_minor": False,
-        "distribution_rights_approved": True,
-        "adult_derivative_rights_approved": True,
+        "artifact_sha256": "b" * 64,
+        "kind": "checkpoint",
+        "name": "Test checkpoint",
+        "source_url": "https://models.example.test/model",
+        "storage_key": "models/checkpoints/test.safetensors",
+        "license_url": "https://models.example.test/license",
+        "commercial_use_approved": True,
+        "adult_use_approved": True,
+        "safetensors_verified": True,
         "evidence": {
-            "summary": "Age and commercial adult derivative rights reviewed.",
+            "summary": "Reviewed model licence and file format.",
             "source_urls": ["https://rights.example.test/record"],
             "document_sha256s": ["a" * 64],
             "internal_reference": "LEGAL-2026-001",
@@ -114,7 +114,7 @@ def test_compliance_api_requires_role_origin_csrf_and_is_idempotent(
 ) -> None:
     settings = _settings(tmp_path / "compliance-api.db")
     asyncio.run(_seed_users(settings))
-    path = "/api/v1/compliance/subjects"
+    path = "/api/v1/compliance/model-artifacts"
 
     with TestClient(
         create_app(settings),
@@ -123,7 +123,7 @@ def test_compliance_api_requires_role_origin_csrf_and_is_idempotent(
     ) as client:
         unauthenticated = client.post(
             path,
-            json=_subject_payload(),
+            json=_artifact_payload(),
             headers={"Origin": ORIGIN, "Idempotency-Key": "unauthenticated"},
         )
         assert unauthenticated.status_code == 401
@@ -131,7 +131,7 @@ def test_compliance_api_requires_role_origin_csrf_and_is_idempotent(
         reviewer_csrf = _login(client, AdminRole.REVIEWER)
         forbidden = client.post(
             path,
-            json=_subject_payload(),
+            json=_artifact_payload(),
             headers={
                 "Origin": ORIGIN,
                 "X-CSRF-Token": reviewer_csrf,
@@ -144,12 +144,12 @@ def test_compliance_api_requires_role_origin_csrf_and_is_idempotent(
         admin_csrf = _login(client, AdminRole.ADMIN)
         missing_csrf = client.post(
             path,
-            json=_subject_payload(),
+            json=_artifact_payload(),
             headers={"Origin": ORIGIN, "Idempotency-Key": "missing-csrf"},
         )
         wrong_origin = client.post(
             path,
-            json=_subject_payload(),
+            json=_artifact_payload(),
             headers={
                 "Origin": "https://attacker.example",
                 "Sec-Fetch-Site": "cross-site",
@@ -164,28 +164,32 @@ def test_compliance_api_requires_role_origin_csrf_and_is_idempotent(
             "Origin": ORIGIN,
             "Sec-Fetch-Site": "same-origin",
             "X-CSRF-Token": admin_csrf,
-            "Idempotency-Key": "approve-subject-v1",
+            "Idempotency-Key": "approve-artifact-v1",
         }
-        created = client.post(path, json=_subject_payload(), headers=headers)
-        replay = client.post(path, json=_subject_payload(), headers=headers)
+        assert client.get("/api/v1/compliance/subject").status_code == 422
+        assert (
+            client.post("/api/v1/compliance/subjects", json={}, headers=headers).status_code == 405
+        )
+        created = client.post(path, json=_artifact_payload(), headers=headers)
+        replay = client.post(path, json=_artifact_payload(), headers=headers)
         assert created.status_code == 201
         assert replay.status_code == 201
         assert created.json()["approval_id"] == replay.json()["approval_id"]
         assert created.headers["idempotency-replayed"] == "false"
         assert replay.headers["idempotency-replayed"] == "true"
 
-        current = client.get("/api/v1/compliance/subject")
+        current = client.get("/api/v1/compliance/model_artifact")
         assert current.status_code == 200
         assert [row["approval_id"] for row in current.json()] == [created.json()["approval_id"]]
 
-        rejected_payload = _subject_payload()
-        rejected_payload["is_aged_up_minor"] = True
+        rejected_payload = _artifact_payload()
+        rejected_payload["safetensors_verified"] = False
         rejected = client.post(
             path,
             json=rejected_payload,
             headers={
                 **headers,
-                "Idempotency-Key": "reject-aged-up-minor",
+                "Idempotency-Key": "reject-unverified-model",
             },
         )
         assert rejected.status_code == 422
@@ -199,7 +203,7 @@ def test_compliance_api_requires_role_origin_csrf_and_is_idempotent(
             },
             headers={
                 **headers,
-                "Idempotency-Key": "revoke-subject-v1",
+                "Idempotency-Key": "revoke-artifact-v1",
             },
         )
         assert revoked.status_code == 200

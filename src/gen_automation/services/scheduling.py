@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import ValidationError
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import ColumnElement
 
 from gen_automation.db.models import (
     AuditEvent,
@@ -59,13 +60,28 @@ _TERMINAL_JOB_STATES = frozenset(
         GenerationState.CANCELLED,
     }
 )
-_REQUIRED_COMPLIANCE_CHECKS = frozenset(
-    {
-        "adult_subject_gate",
-        "artifact_license_gate",
-        "workflow_integrity_gate",
-    }
-)
+_REQUIRED_COMPLIANCE_CHECKS = frozenset({"artifact_license_gate", "workflow_integrity_gate"})
+
+
+def _has_required_checks() -> ColumnElement[bool]:
+    """Use the same eligibility query for warm-up and actual dispatch."""
+
+    def passed(check_type: str) -> ColumnElement[bool]:
+        return exists(
+            select(ComplianceCheck.id).where(
+                ComplianceCheck.release_version_id == ReleaseVersion.id,
+                ComplianceCheck.check_type == check_type,
+                ComplianceCheck.result == ComplianceResult.PASSED,
+            )
+        )
+
+    return and_(
+        *(passed(kind) for kind in _REQUIRED_COMPLIANCE_CHECKS),
+        or_(
+            ReleaseVersion.specification["schema_version"].as_integer() == 3,
+            passed("adult_subject_gate"),
+        ),
+    )
 
 
 class GenerationSchedulingError(Exception):
@@ -124,17 +140,7 @@ async def has_dispatchable_generation_job(
                     AuditEvent.action == GENERATION_STOP_REQUESTED_ACTION,
                 )
             ),
-            (
-                select(func.count(func.distinct(ComplianceCheck.check_type)))
-                .where(
-                    ComplianceCheck.release_version_id == ReleaseVersion.id,
-                    ComplianceCheck.check_type.in_(_REQUIRED_COMPLIANCE_CHECKS),
-                    ComplianceCheck.result == ComplianceResult.PASSED,
-                )
-                .correlate(ReleaseVersion)
-                .scalar_subquery()
-                == len(_REQUIRED_COMPLIANCE_CHECKS)
-            ),
+            _has_required_checks(),
         )
         .limit(1)
     )
@@ -167,7 +173,7 @@ async def _dispatch_compliance_is_current(
                     select(ComplianceCheck)
                     .where(
                         ComplianceCheck.release_version_id == version.id,
-                        ComplianceCheck.check_type.in_(_REQUIRED_COMPLIANCE_CHECKS),
+                        ComplianceCheck.check_type.in_(snapshot.checks.keys()),
                     )
                     .order_by(
                         ComplianceCheck.checked_at.desc(),
@@ -181,11 +187,11 @@ async def _dispatch_compliance_is_current(
         stored_snapshot_sha256: Any = job.parameters.get("approval_snapshot_sha256")
         current = (
             stored_snapshot_sha256 == snapshot.sha256
-            and set(latest_checks) == _REQUIRED_COMPLIANCE_CHECKS
+            and latest_checks.keys() == snapshot.checks.keys()
             and all(
                 latest_checks[check_type].result == ComplianceResult.PASSED
                 and latest_checks[check_type].evidence == snapshot.checks[check_type]
-                for check_type in _REQUIRED_COMPLIANCE_CHECKS
+                for check_type in snapshot.checks
             )
         )
         if current:
@@ -406,17 +412,7 @@ async def dispatch_generation_jobs(
                             AuditEvent.action == GENERATION_STOP_REQUESTED_ACTION,
                         )
                     ),
-                    (
-                        select(func.count(func.distinct(ComplianceCheck.check_type)))
-                        .where(
-                            ComplianceCheck.release_version_id == ReleaseVersion.id,
-                            ComplianceCheck.check_type.in_(_REQUIRED_COMPLIANCE_CHECKS),
-                            ComplianceCheck.result == ComplianceResult.PASSED,
-                        )
-                        .correlate(ReleaseVersion)
-                        .scalar_subquery()
-                        == len(_REQUIRED_COMPLIANCE_CHECKS)
-                    ),
+                    _has_required_checks(),
                 )
                 .order_by(
                     GenerationJob.priority,

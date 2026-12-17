@@ -71,12 +71,15 @@ def _deployment(
     )
 
 
-def test_generation_progress_distinguishes_gpu_startup_from_active_generation() -> None:
+@pytest.mark.parametrize("already_saved", [0, 2])
+def test_generation_progress_distinguishes_gpu_startup_from_active_generation(
+    already_saved: int,
+) -> None:
     startup, startup_error = _generation_progress_stage(
         release=_release(),
         state_counts={GenerationState.RUNNING: 1},
         attempt_counts={GenerationAttemptState.SUBMITTED: 1},
-        generated_outputs=0,
+        generated_outputs=already_saved,
         expected_outputs=4,
         scoring_run=None,
         scoring_progress=None,
@@ -99,6 +102,8 @@ def test_generation_progress_distinguishes_gpu_startup_from_active_generation() 
 
     assert startup.key == GenerationProgressStage.GPU_STARTING
     assert startup.step == 2
+    assert startup.label == "Waiting for GPU"
+    assert f"{already_saved} of 4" in startup.detail
     assert startup_error is None
     assert generating.key == GenerationProgressStage.GENERATING
     assert generating.step == 3

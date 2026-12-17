@@ -982,8 +982,17 @@ def test_review_dashboard_exposes_progressive_bulk_controls(tmp_path: Path) -> N
         app.state.object_store = SameOriginReviewStore()
         _login(client, context.settings, context.users[AdminRole.OWNER])
         page = client.get(detail_action)
+        patch = client.get(detail_action, headers={"X-Review-Patch": "1"})
 
-    assert page.status_code == 200
+    assert patch.status_code == page.status_code == 200
+    assert patch.text.count("data-review-deferred") == len(context.asset_ids)
+    assert patch.text.count("data-review-prototype=") == 1
+    assert patch.text.count('form="bulk-action-form"') == len(context.asset_ids)
+    assert "data-reuse-in-new-set" in patch.text
+    for asset_id in context.asset_ids:
+        assert f'id="asset-{asset_id}"' in patch.text
+    assert "data-review-deferred" not in page.text
+    assert page.text.count("data-reuse-in-new-set") == len(context.asset_ids)
     bulk_form = _one_form(page.text, bulk_action)
     assert _FORM_KEY.fullmatch(bulk_form.fields["idempotency_key"])
     assert bulk_form.fields["expected_lock_version"] == "1"

@@ -190,8 +190,10 @@ def test_dashboard_and_both_generation_surfaces_link_to_lora_manager() -> None:
     new_set = NEW_SET.read_text(encoding="utf-8")
     experiment = EXPERIMENT.read_text(encoding="utf-8")
 
-    assert 'href="/dashboard/loras"' in base
-    assert 'request.url.path.startswith("/dashboard/loras")' in base
+    navigation = (BASE.parent / "_navigation.html").read_text(encoding="utf-8")
+    assert '"dashboard/_navigation.html"' in base
+    assert 'link("/loras", "LoRAs"' in navigation
+    assert 'path.startswith("/dashboard/loras")' in navigation
     assert "{% block page_scripts %}{% endblock %}" in base
     assert 'class="secondary-button lora-manage-link" href="/dashboard/loras"' in new_set
     assert "data-lora-readiness" in new_set

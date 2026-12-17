@@ -11,6 +11,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from gen_automation.domain.controlled_duo import (
     DuoCompositionPreset,
@@ -257,7 +258,10 @@ class GenerationParameters(StrictModel):
             )
         )
         if prompt_bytes * self.outputs_per_job > MAX_PROMPT_TEXT_BYTES_PER_GENERATION_JOB:
-            raise ValueError("prompt text is too large for one multi-output generation job")
+            raise PydanticCustomError(
+                "prompt_budget_exceeded",
+                "prompt text is too large for one multi-output generation job",
+            )
         return self
 
 
@@ -292,12 +296,15 @@ class WildcardVersionReference(StrictModel):
 
 
 class ReleaseSpecification(StrictModel):
-    schema_version: int = Field(default=1, ge=1, le=2)
+    # v1/v2 keep their frozen cast and evidence. v3 uses only composition prompts.
+    schema_version: int = Field(default=1, ge=1, le=3)
     worker_request_budget_version: Literal[1, 2] = Field(
         default=1,
         exclude_if=lambda value: value == 1,
     )
-    subjects: list[SubjectSpecification] = Field(min_length=1, max_length=20)
+    subjects: list[SubjectSpecification] = Field(
+        default_factory=list, max_length=20, exclude_if=lambda value: not value
+    )
     checkpoint: ArtifactSpecification
     loras: list[LoraSpecification] = Field(
         default_factory=list,
@@ -329,9 +336,15 @@ class ReleaseSpecification(StrictModel):
         if len(names) != len(set(names)):
             raise ValueError("wildcard version names must be unique")
         composition_mode = self.generation.composition_mode
+        if self.schema_version == 3:
+            if self.subjects:
+                raise ValueError("prompt-only releases cannot contain legacy subjects")
+        elif not self.subjects:
+            raise ValueError("legacy releases require subjects")
         if composition_mode == "duo":
-            subject_urls = {str(subject.canonical_source_url) for subject in self.subjects}
-            if len(self.subjects) != 2 or len(subject_urls) != 2:
+            if self.subjects and (
+                len(self.subjects) != 2 or len({s.canonical_source_url for s in self.subjects}) != 2
+            ):
                 raise ValueError("two-character composition requires exactly two distinct subjects")
             if self.generation.duo_contract_version == 2:
                 require_controlled_duo_capabilities(
@@ -340,8 +353,9 @@ class ReleaseSpecification(StrictModel):
                     quality_mode=self.generation.duo_quality_mode,
                 )
         elif composition_mode == "trio":
-            subject_urls = {str(subject.canonical_source_url) for subject in self.subjects}
-            if len(self.subjects) != 3 or len(subject_urls) != 3:
+            if self.subjects and (
+                len(self.subjects) != 3 or len({s.canonical_source_url for s in self.subjects}) != 3
+            ):
                 raise ValueError(
                     "three-character composition requires exactly three distinct subjects"
                 )
@@ -376,14 +390,16 @@ class ReleaseSpecification(StrictModel):
                     isolation_mode=batch.generation.duo_isolation_mode,
                     quality_mode=batch.generation.duo_quality_mode,
                 )
-        if self.schema_version == 1:
-            if self.generation_batches:
+        if not self.generation_batches:
+            if self.schema_version == 2:
                 raise ValueError(
-                    "generation batches require release specification schema version 2"
+                    "release specification schema version 2 requires generation batches"
                 )
             return self
-        if not self.generation_batches:
-            raise ValueError("release specification schema version 2 requires generation batches")
+        if self.schema_version == 1:
+            raise ValueError(
+                "generation batches require release specification schema version 2 or later"
+            )
 
         batch_names = [batch.name.casefold() for batch in self.generation_batches]
         if len(batch_names) != len(set(batch_names)):
@@ -492,12 +508,14 @@ class ReleaseCreate(StrictModel):
                 else MAX_SIGNED_PROMPT_BUDGET_BYTES_PER_GENERATION_JOB
             )
             if prompt_budget > prompt_budget_limit:
-                raise ValueError("prompt text is too large for one signed provider job")
+                raise PydanticCustomError(
+                    "prompt_budget_exceeded", "prompt text is too large for one signed provider job"
+                )
 
         capabilities = frozenset(self.specification.workflow.capabilities)
         generation = self.specification.generation
         if generation.composition_mode == "single":
-            if len(self.specification.subjects) != 1:
+            if self.specification.schema_version < 3 and len(self.specification.subjects) != 1:
                 raise ValueError("single-character composition requires exactly one subject")
             unsupported = capabilities.intersection(
                 {

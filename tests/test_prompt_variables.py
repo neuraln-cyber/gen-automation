@@ -122,7 +122,6 @@ def _command(**overrides: object) -> NewSetSubmission:
         {
             "slug": "variables-test",
             "title": "Variables test",
-            "subject_approval_id": UUID(int=1),
             "checkpoint_approval_id": UUID(int=2),
             "workflow_approval_id": UUID(int=3),
             "prompt": "*character*, *outfit*",
@@ -148,8 +147,6 @@ def test_all_prompt_fields_resolve_without_rewriting_source_or_batch_inheritance
     command = _command(
         composition_mode="trio",
         duo_contract_version=3,
-        secondary_subject_approval_id=UUID(int=4),
-        tertiary_subject_approval_id=UUID(int=5),
         composition_preset_id=next(iter(TrioCompositionPreset)),
         **dict.fromkeys(PROMPT_VARIABLE_FIELDS, "*character*, *outfit*"),
         batches=[

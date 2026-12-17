@@ -1,163 +1,87 @@
 {% extends "dashboard/base.html" %}
 {% block content %}
-  <section class="page-header" aria-labelledby="page-heading">
-    <div class="page-header-row">
-      <div class="page-header-copy">
-        <p class="page-kicker">Automation library</p>
-        <h1 id="page-heading">Your generation workspace</h1>
-        <p class="lede">
-          Start a set, follow its progress, review the strongest images, and prepare
-          every destination from one place.
-        </p>
-      </div>
-      <a class="primary-action" href="/dashboard/new-set">Create a new automation</a>
-    </div>
-  </section>
-
-  {% set attention_phases = ("paused", "cancelled") %}
-  {% set delivery_phases = ("approved", "rendering", "ready_to_publish", "publishing") %}
-  {% set counts = namespace(active=0, ready=0, delivery=0, attention=0, delivered=0) %}
-  {% for release in releases %}
-    {% if release.health != "healthy" or release.phase in attention_phases or (release.completed_scoring_run_id and not release.ranking_is_complete) %}
-      {% set counts.attention = counts.attention + 1 %}
-    {% elif release.phase == "published" %}
-      {% set counts.delivered = counts.delivered + 1 %}
-    {% elif release.phase in delivery_phases %}
-      {% set counts.delivery = counts.delivery + 1 %}
-    {% elif release.ranking_is_complete %}
-      {% set counts.ready = counts.ready + 1 %}
-    {% else %}
-      {% set counts.active = counts.active + 1 %}
-    {% endif %}
-  {% endfor %}
-
-  <div class="overview-strip workspace-status-strip" aria-label="Workspace status">
-    <div class="overview-item">
-      <span>Active</span>
-      <strong>{{ counts.active }}</strong>
-    </div>
-    <div class="overview-item">
-      <span>Ready to review</span>
-      <strong>{{ counts.ready }}</strong>
-    </div>
-    <div class="overview-item">
-      <span>In delivery</span>
-      <strong>{{ counts.delivery }}</strong>
-    </div>
-    <div class="overview-item">
-      <span>Needs attention</span>
-      <strong>{{ counts.attention }}</strong>
-    </div>
-    <div class="overview-item">
-      <span>Delivered</span>
-      <strong>{{ counts.delivered }}</strong>
-    </div>
-  </div>
-
-  <div class="section-heading">
+  {% set sections = [('all', 'All sets'), ('active', 'Queue'), ('ready', 'Review'), ('delivery', 'Export'), ('delivered', 'Published'), ('attention', 'Attention')] %}
+  <header class="studio-heading">
     <div>
-      <h2>Automations</h2>
-      <p class="muted">Continue exactly where each run is in the workflow.</p>
+      <p class="page-kicker">Workspace</p>
+      <h1>My sets</h1>
     </div>
-  </div>
-
+    <a class="primary-button" href="/dashboard/new-set"><span aria-hidden="true">＋</span> New set</a>
+  </header>
+  {% if search_query or page|default(1) > 1 %}
+    <p>{% if search_query %}Results for “{{ search_query }}” · {% endif %}Page {{ page }} · <a href="/dashboard">Back to all sets</a></p>
+  {% endif %}
   {% if releases %}
-    <section class="library-toolbar" data-release-library aria-label="Filter automations" hidden>
-      <label class="library-search">
-        <span class="visually-hidden">Search automations</span>
-        <input type="search" placeholder="Search runs or projects" data-release-search>
-      </label>
-      <div class="library-filter-chips" role="group" aria-label="Automation status">
-        <button class="filter-chip active" type="button" data-release-filter="all" aria-pressed="true">All <span>{{ releases | length }}</span></button>
-        <button class="filter-chip" type="button" data-release-filter="active" aria-pressed="false">Active <span>{{ counts.active }}</span></button>
-        <button class="filter-chip" type="button" data-release-filter="ready" aria-pressed="false">Ready <span>{{ counts.ready }}</span></button>
-        <button class="filter-chip" type="button" data-release-filter="delivery" aria-pressed="false">Delivery <span>{{ counts.delivery }}</span></button>
-        <button class="filter-chip" type="button" data-release-filter="attention" aria-pressed="false">Attention <span>{{ counts.attention }}</span></button>
-        <button class="filter-chip" type="button" data-release-filter="delivered" aria-pressed="false">Delivered <span>{{ counts.delivered }}</span></button>
+    <section class="studio-toolbar" data-release-library aria-label="Find a set" hidden>
+      <form class="studio-search" action="/dashboard" role="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M15 15l6 6"/></svg>
+        <input type="search" name="q" maxlength="300" placeholder="Filter page · Enter to search all titles" aria-label="Search sets" data-release-search>
+        <kbd>/</kbd>
+      </form>
+      <div class="studio-tabs" role="group" aria-label="Filter by stage">
+        {% for key, label in sections %}
+          {% set count = releases|length if key == 'all' else releases|selectattr('section','equalto',key)|list|length %}
+          <button type="button" class="filter-chip{% if loop.first %} active{% endif %}"
+            data-release-filter="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">
+            {{ label }} <span>{{ count }}</span>
+          </button>
+        {% endfor %}
       </div>
-      <output class="library-filter-status muted" data-release-filter-status aria-live="polite"></output>
+      <output class="visually-hidden" data-release-filter-status aria-live="polite"></output>
     </section>
-    <ul class="release-list" data-release-list>
-      {% for release in releases %}
-        {% if release.health != "healthy" or release.phase in attention_phases or (release.completed_scoring_run_id and not release.ranking_is_complete) %}
-          {% set release_status = "attention" %}
-        {% elif release.phase == "published" %}
-          {% set release_status = "delivered" %}
-        {% elif release.phase in delivery_phases %}
-          {% set release_status = "delivery" %}
-        {% elif release.ranking_is_complete %}
-          {% set release_status = "ready" %}
-        {% else %}
-          {% set release_status = "active" %}
-        {% endif %}
-        <li
-          class="release-card"
-          data-release-id="{{ release.id }}"
-          data-release-card
-          data-release-status="{{ release_status }}"
-          data-release-search-text="{{ release.title }} {{ release.project_name }} {{ release.phase }}"
-        >
-          <p class="release-meta">
-            {{ release.project_name }} &middot; version {{ release.current_version_no }}
-          </p>
-          <h2>{{ release.title }}</h2>
-          <p class="muted">
-            {{ release.phase.replace("_", " ") }} &middot; {{ release.health }}
-          </p>
-          <div class="release-card-footer">
-            {% if release_status == "attention" %}
-              <span class="status unknown">
-                {% if release.phase == "paused" %}
-                  Paused
-                {% elif release.phase == "cancelled" %}
-                  Cancelled
-                {% elif release.completed_scoring_run_id and not release.ranking_is_complete %}
-                  Ranking needs attention
-                {% else %}
-                  Needs attention
-                {% endif %}
+    <div class="studio-table">
+      <div aria-hidden="true" class="studio-set-row studio-columns">
+        <span>Set</span><span>Status</span><span>Images</span><span>Updated</span><span></span>
+      </div>
+      <ul class="studio-sets" data-release-list>
+        {% for release in releases|sort(attribute="rendering",reverse=true) %}
+          {% set section = release.section %}
+          {% set status_page = section in ('active', 'attention') %}
+          {% set href = "/dashboard/releases/" ~ release.id %}
+          <li data-release-id="{{ release.id }}" data-release-card data-release-status="{{ section }}"
+            data-release-search-text="{{ release.title }} {{ release.project_name }} {{ release.display_status }} {{ release.phase }}">
+            <a class="studio-set-row" href="{{ href }}{{ '/status' if status_page else '' }}">
+              <span class="studio-set-title">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="m4 18 5-4 3 2 4-5 5 5"/>
+                </svg>
+                <span><strong>{{ release.title }}</strong>
+                  <small>{{ release.project_name }} · v{{ release.current_version_no }}</small>
+                </span>
               </span>
-              <a class="release-card-link" href="/dashboard/releases/{{ release.id }}/status">
-                View status &rarr;
-              </a>
-            {% elif release_status == "delivered" %}
-              <span class="status ready">Delivered</span>
-              <a class="release-card-link" href="/dashboard/releases/{{ release.id }}">
-                Open set &rarr;
-              </a>
-            {% elif release_status == "delivery" %}
-              <span class="status {{ release.phase }}">{{ release.phase.replace("_", " ") }}</span>
-              <a class="release-card-link" href="/dashboard/releases/{{ release.id }}">
-                Continue set &rarr;
-              </a>
-            {% elif release_status == "ready" %}
-              <span class="status ready">{{ release.ranked_asset_count }} ranked masters</span>
-              <a class="release-card-link" href="/dashboard/releases/{{ release.id }}">
-                Review &rarr;
-              </a>
-            {% else %}
-              <span class="status {{ release.phase }}">{{ release.phase.replace("_", " ") }}</span>
-              <a class="release-card-link" href="/dashboard/releases/{{ release.id }}/status">
-                View progress &rarr;
-              </a>
-            {% endif %}
-          </div>
-        </li>
-      {% endfor %}
-    </ul>
-    <section class="panel library-empty-filter" data-release-filter-empty hidden>
-      <h2>No matching automations</h2>
-      <p class="muted">Try a different search or status filter.</p>
-    </section>
+              <span class="studio-state state-{{ section }}{% if release.rendering %} is-rendering{% endif %}">{{ release.display_status }}</span>
+              <span class="studio-amount">
+                {% if section == "active" and release.planned %}
+                  {{ release.saved }} / {{ release.planned }}
+                  <progress value="{{ release.saved }}" max="{{ release.planned }}" aria-label="Saved images"></progress>
+                {% elif release.saved %}
+                  {{ release.saved }} images
+                {% else %}—{% endif %}
+              </span>
+              {% set stamp = release.last_saved_at or release.updated_at %}
+              <time datetime="{{ stamp.isoformat() }}" data-studio-time>{{ stamp.strftime('%d %b %Y') }}</time>
+              <span class="studio-next">{{ {'active':'Progress', 'attention':'Status', 'ready':'Review', 'delivery':'Open set', 'delivered':'Open set'}[section] }} <span aria-hidden="true">→</span></span>
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+      <div class="studio-empty" data-release-filter-empty hidden>
+        <h2>No matching sets</h2><button class="secondary-button" type="button" data-clear-search>Clear filters</button>
+      </div>
+    </div>
+    {% if has_older or page|default(1) > 1 %}
+      <nav class="studio-actions" aria-label="Set pages">
+        {% if page > 1 %}<a class="secondary-button" href="?page={{ page - 1 }}&amp;q={{ search_query|urlencode }}">Previous page</a>{% endif %}
+        {% if has_older %}<a class="secondary-button" href="?page={{ page + 1 }}&amp;q={{ search_query|urlencode }}">Next page</a>{% endif %}
+      </nav>
+    {% endif %}
+  {% elif search_query or page|default(1) > 1 %}
+    <section class="panel studio-empty"><h2>No sets found</h2><a href="/dashboard">Clear search</a></section>
   {% else %}
-    <section class="panel panel-accent">
-      <span class="workflow-label">Ready when you are</span>
-      <h2>Create your first automated set</h2>
-      <p class="muted">
-        Configure the prompt and output count once. The pipeline will generate, rank,
-        and organize the results for review.
-      </p>
-      <a class="primary-action" href="/dashboard/new-set">Build a set</a>
+    <section class="panel studio-empty">
+      <h2>Create your first set</h2>
+      <p>Choose a model, add your prompts and set the image count.</p>
+      <a class="primary-button" href="/dashboard/new-set">New set</a>
     </section>
   {% endif %}
 {% endblock %}

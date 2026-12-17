@@ -37,8 +37,6 @@ _OPTIONAL_FIELDS = frozenset({"keep_warm", "prompt_variables"})
 _EDITOR_FIELDS = frozenset(
     {
         "detailer_steps",
-        "subject_id",
-        "subject_2_id",
         "composition_mode",
         "duo_contract_version",
         "composition_preset_id",
@@ -84,8 +82,6 @@ _EDITOR_FIELDS = frozenset(
 _LEGACY_VARIANT_KEYS = frozenset(
     {
         "label",
-        "subject_id",
-        "subject_2_id",
         "composition_mode",
         "character_a_prompt",
         "character_b_prompt",
@@ -317,12 +313,6 @@ def _decode_variant_plan(
         profile = NewSetSubmission(
             slug=f"{group_slug}-{index + 1:02d}-variant",
             title=f"{title} · Variant {index + 1}",
-            subject_approval_id=_uuid_string(item["subject_id"], label="Subject"),
-            secondary_subject_approval_id=(
-                _uuid_string(item["subject_2_id"], label="Second subject")
-                if item["subject_2_id"]
-                else None
-            ),
             composition_mode=_string(item["composition_mode"], label="Composition"),
             duo_contract_version=_whole(
                 item.get("duo_contract_version", 1),

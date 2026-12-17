@@ -297,17 +297,11 @@ def _model_stack_key(profile: NewSetSubmission) -> tuple[str, str, tuple[tuple[s
 
 
 def _preflight(command: ExperimentSubmission, options: NewSetOptions) -> None:
-    subjects = {option.approval_id for option in options.subjects}
     checkpoints = {option.approval_id for option in options.checkpoints}
     loras = {option.approval_id for option in options.loras}
     workflows = {option.approval_id: option for option in options.workflows}
     for variant in command.variants:
         profile = variant.profile
-        if profile.subject_approval_id not in subjects or (
-            profile.secondary_subject_approval_id is not None
-            and profile.secondary_subject_approval_id not in subjects
-        ):
-            raise ExperimentInputError(f"{variant.label}: a subject is no longer approved")
         if profile.checkpoint_approval_id not in checkpoints:
             raise ExperimentInputError(f"{variant.label}: the checkpoint is no longer approved")
         if any(selection.approval_id not in loras for selection in profile.loras):
