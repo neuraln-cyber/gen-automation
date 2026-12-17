@@ -23,14 +23,6 @@ from gen_automation.domain.enums import (
 )
 
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
-Slug = Annotated[
-    str,
-    StringConstraints(
-        pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$",
-        min_length=1,
-        max_length=80,
-    ),
-]
 _NODE_CLASS_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,200}$")
 
 
@@ -73,29 +65,6 @@ class ApprovalEvidence(StrictComplianceModel):
         if len(self.document_sha256s) != len(set(self.document_sha256s)):
             raise ValueError("evidence document hashes must be unique")
         return self
-
-
-class SubjectApprovalCreate(StrictComplianceModel):
-    slug: Slug
-    display_name: str = Field(min_length=1, max_length=200)
-    canonical_source_url: AnyHttpUrl
-    canonical_age: int = Field(ge=18, le=10_000)
-    clearly_adult: Literal[True]
-    is_fictional: Literal[True]
-    is_aged_up_minor: Literal[False]
-    distribution_rights_approved: Literal[True]
-    adult_derivative_rights_approved: Literal[True]
-    evidence: ApprovalEvidence
-
-    @field_validator("display_name")
-    @classmethod
-    def validate_display_name(cls, value: str) -> str:
-        return _clean_text(value, "display name")
-
-    @field_validator("canonical_source_url")
-    @classmethod
-    def validate_canonical_source_url(cls, value: AnyHttpUrl) -> AnyHttpUrl:
-        return _safe_evidence_url(value)
 
 
 class ModelArtifactApprovalCreate(StrictComplianceModel):
@@ -198,7 +167,7 @@ class ApprovalRevoke(StrictComplianceModel):
 
 
 class ApprovalRead(StrictComplianceModel):
-    registry: Literal["subject", "model_artifact", "workflow"]
+    registry: Literal["model_artifact", "workflow"]
     approval_id: str
     identity_sha256: Sha256
     name: str

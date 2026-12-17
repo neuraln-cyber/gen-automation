@@ -269,18 +269,31 @@ async def submit_dashboard_new_set(
             status_code=status.HTTP_409_CONFLICT,
             message="The default project changed while the set was being created. Try again.",
         )
-    except (IntegrityError, ValidationError):
+    except (IntegrityError, ValidationError) as error:
         await session.rollback()
+        if isinstance(error, ValidationError):
+            message = "The generation settings are invalid. Review the batch and image settings."
+            if any(issue["type"] == "prompt_budget_exceeded" for issue in error.errors()):
+                message = (
+                    "The prompt is too large for this GPU job. In Cloud efficiency, "
+                    "lower Images per GPU job or shorten the prompt. "
+                    "You can keep the same total image count."
+                )
+        else:
+            message = (
+                "The set conflicts with existing data. Reload the available choices and try again."
+            )
         return await _submission_error(
             request,
             session=session,
             principal=principal,
             form=form,
-            status_code=status.HTTP_409_CONFLICT,
-            message=(
-                "The selected approvals or set name conflict with current data. "
-                "Reload the available choices and try again."
+            status_code=(
+                status.HTTP_422_UNPROCESSABLE_CONTENT
+                if isinstance(error, ValidationError)
+                else status.HTTP_409_CONFLICT
             ),
+            message=message,
         )
 
     query = [f"draft={form.submission_id}"]
@@ -700,9 +713,6 @@ def _default_values(options: NewSetOptions) -> dict[str, str]:
     values = {
         "slug": "",
         "title": "",
-        "subject_id": str(options.subjects[0].approval_id) if options.subjects else "",
-        "subject_2_id": "",
-        "subject_3_id": "",
         "composition_mode": "single",
         "duo_contract_version": "1",
         "composition_preset_id": "",

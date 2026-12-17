@@ -8,8 +8,8 @@
   </a>
   <section class="page-header" aria-labelledby="page-heading">
     <div class="page-header-copy">
-      <p class="page-kicker">Delivery workspace</p>
-      <h1 id="page-heading">Deliver {{ delivery.release_title }}</h1>
+      <p class="page-kicker">Export</p>
+      <h1 id="page-heading">{{ delivery.release_title }}</h1>
       <p class="lede">
         Review {{ delivery.review_state.value }} &middot;
         release {{ delivery.release_phase.value }}
@@ -17,7 +17,16 @@
     </div>
   </section>
 
-  <section
+  <nav class="studio-export" aria-label="Export shortcuts">
+    {% for key, name, state in [('outputs', 'Clean copies', output_state), ('mega', 'MEGA', mega_state), ('zip', 'ZIP download', archive_state)] %}
+      <a href="#export-{{ key }}">{{ name }}
+        <span data-export-state="{{ key }}">{{ state.replace('_', ' ') }}</span>
+      </a>
+    {% endfor %}
+    <a href="#destinations-heading">Publishing <span>Patreon · X</span></a>
+  </nav>
+
+  <section id="export-outputs"
     class="panel review-summary step-panel panel-accent"
     aria-labelledby="outputs-heading"
     data-delivery-progress
@@ -149,7 +158,7 @@
   <section
     class="panel review-entry delivery-destination-card"
     aria-labelledby="finished-set-heading"
-    data-delivery-card="zip"
+    id="export-zip" data-delivery-card="zip"
   >
     <div class="delivery-card-heading">
       <div class="step-heading">
@@ -413,6 +422,7 @@
       {% for destination in delivery.destinations %}
         <li
           class="release-card delivery-destination-card"
+          id="export-{{ destination.key }}"
           data-destination="{{ destination.key }}"
           data-destination-state="{{ destination.state }}"
           data-delivery-card="{{ destination.key }}"

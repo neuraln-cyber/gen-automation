@@ -180,7 +180,6 @@ def _selected_option_value(page: str, select_name: str) -> str:
 
 def _command(
     *,
-    subject_id: UUID,
     checkpoint_id: UUID,
     workflow_id: UUID,
     lora_id: UUID | None = None,
@@ -189,7 +188,6 @@ def _command(
     return NewSetSubmission(
         slug=slug,
         title=slug.replace("-", " ").title(),
-        subject_approval_id=subject_id,
         checkpoint_approval_id=checkpoint_id,
         workflow_approval_id=workflow_id,
         loras=(
@@ -266,12 +264,10 @@ async def test_all_model_families_are_available_in_new_set(tmp_path: Path) -> No
             if option.model_family == GenerationModelFamily.ILLUSTRIOUS
         )
 
-        subject_id = normal.subjects[0].approval_id
         async with database.sessions() as session:
             normal_result = await create_and_approve_new_set(
                 session,
                 command=_command(
-                    subject_id=subject_id,
                     checkpoint_id=checkpoint.id,
                     workflow_id=workflow.id,
                     slug="normal-anima-allowed",
@@ -287,7 +283,6 @@ async def test_all_model_families_are_available_in_new_set(tmp_path: Path) -> No
                 await create_and_approve_new_set(
                     session,
                     command=_command(
-                        subject_id=subject_id,
                         checkpoint_id=checkpoint.id,
                         workflow_id=illustrious_workflow.approval_id,
                         slug="mixed-family-blocked",
@@ -303,7 +298,6 @@ async def test_all_model_families_are_available_in_new_set(tmp_path: Path) -> No
                 await create_and_approve_new_set(
                     session,
                     command=_command(
-                        subject_id=subject_id,
                         checkpoint_id=illustrious_checkpoint.approval_id,
                         workflow_id=illustrious_workflow.approval_id,
                         lora_id=lora.id,
@@ -319,7 +313,6 @@ async def test_all_model_families_are_available_in_new_set(tmp_path: Path) -> No
             result = await create_and_approve_new_set(
                 session,
                 command=_command(
-                    subject_id=subject_id,
                     checkpoint_id=checkpoint.id,
                     workflow_id=workflow.id,
                     lora_id=lora.id,
@@ -382,9 +375,7 @@ async def test_new_set_enforces_family_specific_lora_limits(tmp_path: Path) -> N
             for option in options.workflows
             if option.model_family == GenerationModelFamily.ILLUSTRIOUS
         )
-        subject_id = options.subjects[0].approval_id
         anima_command = _command(
-            subject_id=subject_id,
             checkpoint_id=anima_checkpoint.id,
             workflow_id=anima_workflow.id,
             slug="anima-sixteen-loras",
@@ -407,7 +398,6 @@ async def test_new_set_enforces_family_specific_lora_limits(tmp_path: Path) -> N
         assert result.release.slug == "anima-sixteen-loras"
 
         illustrious_command = _command(
-            subject_id=subject_id,
             checkpoint_id=illustrious_checkpoint.approval_id,
             workflow_id=illustrious_workflow.approval_id,
             slug="illustrious-nine-loras",
@@ -456,11 +446,12 @@ def test_shared_new_set_page_exposes_anima_in_normal_and_experiment_modes(
     assert "data-model-family-picker" in normal.text
     assert 'value="anima"' in normal.text
     assert 'data-model-family="anima"' in normal.text
-    assert "Anima is available here" in normal.text
+    assert "Model family" in normal.text
     assert "MiaoMiao Anima Base" in experiment.text
     assert 'value="anima"' in experiment.text
     assert 'data-model-family="anima"' in experiment.text
-    assert "explicit warm-session controls" in experiment.text
+    assert "data-experiment-warm-session" in experiment.text
+    assert "data-experiment-warm-session" not in normal.text
     assert "initializeModelFamilyPicker" in script.text
     assert "gen-automation:model-family-changed" in script.text
     assert "picker.dataset.maxSelectionsAnima" in script.text

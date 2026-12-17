@@ -34,6 +34,7 @@ from gen_automation.services.quality import (
     CorruptAssetSignal,
     FrozenScoringRun,
     QualityInputError,
+    create_manual_review_run,
     create_scoring_run,
     freeze_scoring_run,
 )
@@ -124,28 +125,44 @@ async def ensure_next_scoring_run(
     """Create at most one missing run for a current release in review."""
 
     config_sha256 = quality_config_sha256(config)
+    # Studio (schema 3) is manual even on installations where a legacy
+    # quality worker is enabled. Reuse its polling cycle, not its analyzer.
+    schema_version = ReleaseVersion.specification["schema_version"].as_integer()
     identity_exists = exists(
         select(ScoringRun.id).where(
             ScoringRun.release_version_id == ReleaseVersion.id,
-            ScoringRun.config_sha256 == config_sha256,
-            ScoringRun.scorer_version == SCORER_VERSION,
+            or_(
+                and_(
+                    ScoringRun.config_sha256 == config_sha256,
+                    ScoringRun.scorer_version == SCORER_VERSION,
+                ),
+                and_(schema_version == 3, ScoringRun.state == ScoringRunState.COMPLETED),
+            ),
         )
     )
-    release_version_id = await session.scalar(
-        select(ReleaseVersion.id)
-        .join(Release, Release.id == ReleaseVersion.release_id)
-        .where(
-            Release.phase == ReleasePhase.REVIEWING,
-            Release.current_version_no == ReleaseVersion.version_no,
-            ~identity_exists,
+    candidate = (
+        await session.execute(
+            select(ReleaseVersion.id, schema_version)
+            .join(Release, Release.id == ReleaseVersion.release_id)
+            .where(
+                Release.phase == ReleasePhase.REVIEWING,
+                Release.current_version_no == ReleaseVersion.version_no,
+                ~identity_exists,
+            )
+            .order_by(Release.created_at, Release.id, ReleaseVersion.id)
+            .limit(1)
+            .with_for_update(skip_locked=True)
         )
-        .order_by(Release.created_at, Release.id, ReleaseVersion.id)
-        .limit(1)
-        .with_for_update(skip_locked=True)
-    )
-    if release_version_id is None:
+    ).one_or_none()
+    if candidate is None:
         await session.rollback()
         return False
+    release_version_id, schema = candidate
+    if schema == 3:
+        result = await create_manual_review_run(
+            session, release_version_id=release_version_id, now=now
+        )
+        return not result.replayed
     result = await create_scoring_run(
         session,
         release_version_id=release_version_id,

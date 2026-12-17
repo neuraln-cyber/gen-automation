@@ -298,14 +298,6 @@ def _job_parameters(
         "release_specification_sha256": release_version.specification_sha256,
         "approval_snapshot_sha256": approval_snapshot.sha256,
         "ordinal": plan.ordinal,
-        "subjects": [
-            {
-                "name": subject.name,
-                "canonical_age": subject.canonical_age,
-                "canonical_source_url": str(subject.canonical_source_url),
-            }
-            for subject in specification.subjects
-        ],
         "checkpoint": specification.checkpoint.model_dump(mode="json"),
         "loras": [lora.model_dump(mode="json") for lora in specification.loras],
         "workflow": specification.workflow.model_dump(mode="json"),
@@ -314,6 +306,15 @@ def _job_parameters(
         "output_generations": output_generations,
         "output_prompt_resolutions": output_prompt_resolutions,
     }
+    if specification.subjects:
+        parameters["subjects"] = [
+            {
+                "name": subject.name,
+                "canonical_age": subject.canonical_age,
+                "canonical_source_url": str(subject.canonical_source_url),
+            }
+            for subject in specification.subjects
+        ]
     if plan.include_batch_metadata:
         parameters["batch"] = {
             "index": plan.batch_index,

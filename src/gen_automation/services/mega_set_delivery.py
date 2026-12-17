@@ -465,7 +465,7 @@ async def process_claimed_mega_set_delivery(
     cycle_at = _as_utc(now or datetime.now(UTC))
     async with sessions() as session:
         source = await _load_delivery_source(session, claim=claim, store=store)
-    manifest_plan = await _load_manifest_plan(
+    manifest_plan, first_body = await _load_manifest_plan(
         store,
         source=source,
         max_part_bytes=max_part_bytes,
@@ -531,11 +531,15 @@ async def process_claimed_mega_set_delivery(
     part_items = tuple(
         item for item in pending if part.first_ordinal <= item.ordinal <= part.last_ordinal
     )[:batch_size]
-    source_body = await _read_source_part(
-        store,
-        part=part,
-        max_part_bytes=max_part_bytes,
-    )
+    # Reuse only the verified bytes from this claim. Drop them before reading a different part.
+    source_body = first_body if part == source.parts[0] else None
+    del first_body
+    if source_body is None:
+        source_body = await _read_source_part(
+            store,
+            part=part,
+            max_part_bytes=max_part_bytes,
+        )
     with tempfile.TemporaryDirectory(prefix="gen-automation-mega-set-") as temporary:
         root = Path(temporary)
         os.chmod(root, 0o700)
@@ -847,7 +851,8 @@ async def _load_manifest_plan(
     *,
     source: _DeliverySource,
     max_part_bytes: int,
-) -> _ManifestPlan:
+) -> tuple[_ManifestPlan, bytes | None]:
+    body: bytes | None = None
     manifest_bytes = source.source_manifest_bytes
     if manifest_bytes is None:
         first = source.parts[0]
@@ -860,8 +865,6 @@ async def _load_manifest_plan(
             raise MegaSetDeliveryContractError(
                 "finished-set archive manifest is unreadable"
             ) from error
-        finally:
-            del body
     if hashlib.sha256(manifest_bytes).hexdigest() != source.manifest_sha256:
         raise MegaSetDeliveryContractError("finished-set archive manifest hash changed")
     try:
@@ -882,13 +885,14 @@ async def _load_manifest_plan(
         payload,
         source=source,
     )
-    return _ManifestPlan(
+    plan = _ManifestPlan(
         source_bytes=manifest_bytes,
         source_payload=payload,
         source_schema=source_schema,
         items=items,
         total_byte_size=sum(item.source_byte_size for item in items),
     )
+    return plan, body
 
 
 def _manifest_items(

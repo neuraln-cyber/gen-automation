@@ -357,7 +357,8 @@ def test_browser_login_form_redirects_with_existing_cookie_contract_and_opens_da
 
         dashboard = client.get("/dashboard")
         assert dashboard.status_code == 200
-        assert "Ranked releases" in dashboard.text
+        assert "<h1>My sets</h1>" in dashboard.text
+        assert 'href="/dashboard/new-set"' in dashboard.text
 
     expected_context = hmac.new(
         SESSION_KEY.encode("ascii"),

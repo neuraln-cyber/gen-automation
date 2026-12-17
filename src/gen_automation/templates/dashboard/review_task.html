@@ -1,5 +1,490 @@
 {% extends "dashboard/base.html" %}
 {% block content %}
+  {% macro review_body(item, decision_value) %}
+        <div class="asset-body">
+          <div class="card-status-row" aria-live="polite">
+            <span class="decision-chip batch-chip">
+              {{ item.master.batch_name }} &middot; image {{ item.master.batch_image_number }}
+            </span>
+            <span class="decision-chip {{ decision_value }}" data-review-decision-chip>
+              {{ "kept" if decision_value == "accept" else "rejected" if decision_value == "reject" else decision_value }}
+            </span>
+            <span class="decision-chip review-save-chip" data-review-save-chip hidden></span>
+            <span class="decision-chip{% if item.current.selected_for_x %} x-selected{% endif %}">
+              X: {{ "selected" if item.current.selected_for_x else "not selected" }}
+            </span>
+            <span
+              class="decision-chip inspected"
+              data-inspected-chip
+              {% if not item.inspected %}hidden{% endif %}
+            >Reviewed</span>
+            {% if summary.state.value == "open" %}
+              <span
+                class="decision-chip anatomy-provisional"
+                data-anatomy-provisional-chip
+                {% if item.current.reason_code not in anatomy_reason_codes %}hidden{% endif %}
+              >
+                {% if item.current.reason_code in anatomy_reason_codes %}
+                  Anatomy: {{ item.current.reason_code.replace("_", " ") }} &middot; provisional
+                {% endif %}
+              </span>
+            {% endif %}
+            {% if item.semantic_meta_advisory %}
+              <span
+                class="decision-chip anatomy-personalized"
+                data-semantic-meta-advisory="{{ item.semantic_meta_advisory.triage.value }}"
+              >
+                Personalized: {{ item.semantic_meta_advisory.label }}
+              </span>
+            {% endif %}
+          </div>
+          <details class="review-card-details"{% if item.semantic_flagged %} open{% endif %}>
+            <summary>
+              Details &amp; settings
+              <span>{{ "Review recommended" if item.semantic_flagged else "Optional" }}</span>
+            </summary>
+            <div class="review-card-details-body">
+          <p class="visually-hidden">
+            Current decision: <strong>{{ decision_value }}</strong>
+          </p>
+          {% if item.current.reason_code %}
+            <p class="decision-detail">Reason: {{ item.current.reason_code }}</p>
+          {% endif %}
+          {% if item.current.note %}
+            <p class="decision-detail">Note: {{ item.current.note }}</p>
+          {% endif %}
+
+            {% if semantic_mode != "off" %}
+            <details class="semantic-details{% if item.semantic_flagged %} severe{% endif %}" {% if item.semantic_flagged %}open{% endif %}>
+            <summary>
+              <span>
+                Anatomy check:
+                {% if item.semantic is none %}
+                  not scheduled
+                {% elif item.semantic.state.value == "completed" %}
+                  {{ item.semantic.verdict.value }}
+                {% elif item.semantic.state.value == "pending" %}
+                  queued
+                {% elif item.semantic.state.value == "processing" %}
+                  processing
+                {% elif item.semantic.state.value == "retry_wait" %}
+                  waiting to retry
+                {% else %}
+                  {{ item.semantic.state.value }}
+                {% endif %}
+              </span>
+              <span>{{ "Review recommended" if item.semantic_flagged else "Details" }}</span>
+            </summary>
+            <div class="semantic-status{% if item.semantic_flagged %} severe{% endif %}">
+            {% if item.semantic is none %}
+              {% if summary.semantic_gate.enabled %}
+                <p>
+                  <strong>AI anatomy check:</strong>
+                  not yet scheduled for the current anatomy model.
+                </p>
+              {% else %}
+                <p><strong>AI anatomy check:</strong> not assessed; review manually.</p>
+              {% endif %}
+            {% elif item.semantic.state.value == "completed" %}
+              <p>
+                <strong>AI anatomy check:</strong>
+                {{ item.semantic.verdict.value }}
+                {% if item.semantic.confidence_percent %}
+                  &middot; {{ item.semantic.confidence_percent }} confidence
+                {% endif %}
+              </p>
+              {% if item.semantic.issues %}
+                <div class="semantic-issue-chips" aria-label="Detected anatomy issues">
+                  {% for issue in item.semantic.issues %}
+                    <span class="semantic-issue-chip">
+                      {{ issue.code.value.replace("_", " ") }}
+                      <small>{{ "%.1f%%"|format(issue.confidence_micros / 10000) }}</small>
+                    </span>
+                  {% endfor %}
+                </div>
+              {% endif %}
+            {% elif item.semantic.state.value == "unavailable" %}
+              <p>
+                <strong>AI anatomy check:</strong>
+                explicitly unavailable after bounded processing; review manually.
+              </p>
+            {% elif item.semantic.state.value == "pending" %}
+              <p>
+                <strong>AI anatomy check:</strong>
+                queued and waiting for an anatomy worker.
+              </p>
+            {% elif item.semantic.state.value == "processing" %}
+              <p>
+                <strong>AI anatomy check:</strong>
+                currently processing.
+              </p>
+            {% elif item.semantic.state.value == "retry_wait" %}
+              <p>
+                <strong>AI anatomy check:</strong>
+                waiting for an automatic retry after a temporary failure.
+              </p>
+            {% else %}
+              <p>
+                <strong>AI anatomy check:</strong>
+                {{ item.semantic.state.value.replace("_", " ") }}; review manually.
+              </p>
+            {% endif %}
+            {% if item.semantic_meta_advisory %}
+              <div class="semantic-personalized-advisory">
+                <p>
+                  <strong>Learned advisory:</strong>
+                  {{ item.semantic_meta_advisory.label }}
+                  &middot; {{ item.semantic_meta_advisory.probability_percent }} learned defect
+                  probability
+                </p>
+                <p class="muted">
+                  Learned from your completed owner labels. Advisory only: the original VLM
+                  verdict and calibrated anatomy gate above remain authoritative.
+                </p>
+                <p class="muted">
+                  Model {{ item.semantic_meta_advisory.model_artifact_sha256[:12] }}
+                  &middot; dataset {{ item.semantic_meta_advisory.training_dataset_sha256[:12] }}
+                </p>
+              </div>
+            {% endif %}
+            {% if
+              summary.semantic_gate.enabled
+              and semantic_mode == "enforce"
+              and (
+                item.semantic is none
+                or item.semantic.state.value in ["pending", "processing", "retry_wait"]
+              )
+            %}
+              <p class="muted">
+                Review completion is blocked until this check completes or becomes unavailable.
+              </p>
+            {% elif
+              summary.semantic_gate.enabled
+              and semantic_mode in ["shadow", "assist"]
+              and (
+                item.semantic is none
+                or item.semantic.state.value in ["pending", "processing", "retry_wait"]
+              )
+            %}
+              <p class="muted">
+                This check does not block review completion in {{ semantic_mode }} mode.
+              </p>
+            {% endif %}
+            {% if item.ai_excluded and item.current.semantic_severe_override_attested %}
+              <p><strong>Owner override recorded:</strong> final-set block cleared.</p>
+            {% elif item.ai_excluded and item.current.decision and summary.semantic_gate.enabled %}
+              <p class="muted">
+                Manual decision recorded: {{ item.current.decision.value }}.
+                {% if item.current.decision.value == "accept" %}
+                  The final-set block remains until an owner records an override.
+                {% endif %}
+              </p>
+            {% elif item.ai_excluded and item.current.decision %}
+              <p class="muted">Manual decision recorded: {{ item.current.decision.value }}.</p>
+            {% endif %}
+            </div>
+
+            {% if item.semantic and item.semantic.state.value == "completed" %}
+              <details class="semantic-assessment-meta">
+                <summary>Assessment details</summary>
+                <dl>
+                  <dt>Model</dt>
+                  <dd>{{ item.semantic.model_name }}</dd>
+                  <dt>Revision</dt>
+                  <dd>{{ item.semantic.model_revision }}</dd>
+                  <dt>Assessment</dt>
+                  <dd>{{ item.semantic.assessment_id }}</dd>
+                  {% if item.semantic.completed_at %}
+                    <dt>Completed</dt>
+                    <dd>{{ item.semantic.completed_at }}</dd>
+                  {% endif %}
+                </dl>
+              </details>
+
+              <section class="anatomy-feedback" aria-label="Anatomy calibration feedback">
+                <div class="anatomy-feedback-heading">
+                  <div>
+                    <strong>Your anatomy check</strong>
+                    <p>
+                      {% if item.semantic.verdict.value == "pass" %}
+                        Good confirms the AI pass; Defect marks the pass as incorrect.
+                      {% else %}
+                        Defect confirms the AI flag; Good marks the flag as incorrect.
+                      {% endif %}
+                    </p>
+                  </div>
+                  <span class="anatomy-feedback-mode">{{ semantic_mode }}</span>
+                </div>
+                <p class="anatomy-feedback-learning-copy">
+                  During culling, use Reject + anatomy label for a bad-anatomy image.
+                  The label is provisional while review is open and becomes calibration data
+                  only after you complete the review.
+                  Plain removal only removes an image from the final set and never labels
+                  it as an anatomy defect.
+                </p>
+
+                {% if item.semantic_feedback %}
+                  <div
+                    class="anatomy-feedback-saved agreement-{{ item.semantic_feedback.agreement.value }}"
+                    data-anatomy-feedback-saved
+                    role="status"
+                  >
+                    <strong>
+                      Saved:
+                      {% if item.semantic_feedback.ground_truth.value == "anatomy_good" %}
+                        good anatomy
+                      {% elif item.semantic_feedback.ground_truth.value == "anatomy_defect" %}
+                        defect
+                      {% else %}
+                        unsure
+                      {% endif %}
+                    </strong>
+                    <span>
+                      AI prediction {{ item.semantic_feedback.agreement.value }}
+                      {% if item.semantic_feedback.issue_code %}
+                        &middot; {{ item.semantic_feedback.issue_code.value.replace("_", " ") }}
+                      {% endif %}
+                    </span>
+                  </div>
+                {% elif summary.state.value == "completed" and principal.role.value == "owner" %}
+                  <p class="anatomy-feedback-readonly">
+                    Learning was captured from the keep and anatomy-removal choices made while
+                    reviewing this set; no second labeling pass is required.
+                  </p>
+                {% elif principal.role.value != "owner" %}
+                  <p class="anatomy-feedback-readonly">Only the owner can save calibration labels.</p>
+                {% endif %}
+              </section>
+            {% endif %}
+            </details>
+            {% endif %}
+
+          <details class="decision-details">
+            <summary>Image details</summary>
+            <div class="decision-fields">
+              <dl>
+                <dt>Dimensions</dt>
+                <dd>{{ item.master.width }} &times; {{ item.master.height }}</dd>
+                <dt>Asset</dt>
+                <dd>{{ item.master.asset_id }}</dd>
+              </dl>
+            </div>
+          </details>
+
+          <details
+            class="generation-details"
+            data-generation-details
+            data-generation-details-url="/dashboard/assets/{{ item.master.asset_id }}/generation-details"
+          >
+            <summary>Full prompt &amp; generation settings</summary>
+            <div class="generation-details-body" data-generation-details-body>
+              <p
+                class="generation-details-status"
+                data-generation-details-status
+                role="status"
+              >
+                Open this section to load the exact settings for this image.
+              </p>
+              <a
+                class="generation-details-fallback"
+                href="/dashboard/assets/{{ item.master.asset_id }}/generation-details"
+                data-generation-details-fallback
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Open sanitized settings JSON
+              </a>
+            </div>
+          </details>
+            </div>
+          </details>
+
+          {% if item.x_selection_idempotency_key %}
+            <form
+              class="decision-form"
+              method="post"
+              action="/dashboard/review-tasks/{{ summary.task_id }}/x-selections"
+              data-x-selection-form
+              data-asset-id="{{ item.master.asset_id }}"
+            >
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input
+                type="hidden"
+                name="idempotency_key"
+                value="{{ item.x_selection_idempotency_key }}"
+              >
+              <input
+                type="hidden"
+                name="expected_lock_version"
+                value="{{ summary.lock_version }}"
+              >
+              <input type="hidden" name="asset_id" value="{{ item.master.asset_id }}">
+              <input
+                type="hidden"
+                name="selected"
+                value="{{ 'false' if item.current.selected_for_x else 'true' }}"
+              >
+              {% if decision_value == "accept" or item.current.selected_for_x %}
+                <button
+                  class="secondary-button x-toggle{% if item.current.selected_for_x %} selected{% endif %}"
+                  type="submit"
+                >
+                  {{ "Remove from X" if item.current.selected_for_x else "Select as X teaser" }}
+                </button>
+              {% else %}
+                <p class="decision-help">Keep this image before selecting it as an X teaser.</p>
+              {% endif %}
+            </form>
+          {% endif %}
+          {% if summary.state.value == "open" %}
+            <form
+              class="decision-form"
+              method="post"
+              action="/dashboard/review-tasks/{{ summary.task_id }}/decisions"
+              data-review-decision-form
+              data-asset-id="{{ item.master.asset_id }}"
+            >
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input
+                type="hidden"
+                name="idempotency_key"
+                value="{{ item.idempotency_key }}"
+              >
+              <input
+                type="hidden"
+                name="expected_lock_version"
+                value="{{ summary.lock_version }}"
+              >
+              <input type="hidden" name="asset_id" value="{{ item.master.asset_id }}">
+
+              {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value == "owner" %}
+                <input
+                  type="hidden"
+                  name="reason_code"
+                  value="{{ semantic_override_reason_code }}"
+                >
+              {% endif %}
+
+              <fieldset>
+                <legend class="visually-hidden">
+                  Save a decision for image {{ item.master.rank }}
+                </legend>
+                <div class="decision-actions">
+                  <button
+                    class="decision-button accept"
+                    type="submit"
+                    name="decision"
+                    value="accept"
+                    aria-label="Restore image {{ item.master.rank }} to the final set"
+                    data-decision="accept"
+                    {% if decision_value == "accept" %}hidden{% endif %}
+                    {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value != "owner" %}
+                      disabled
+                      aria-describedby="severe-owner-only-{{ item.master.asset_id }}"
+                    {% endif %}
+                  >Restore to final set</button>
+                  <button
+                    class="decision-button reject"
+                    type="submit"
+                    name="decision"
+                    value="reject"
+                    aria-label="Remove image {{ item.master.rank }} from the final set"
+                    data-decision="reject"
+                    {% if decision_value == "reject" %}hidden{% endif %}
+                  >Remove from set</button>
+                </div>
+              </fieldset>
+
+              {% if principal.role.value == "owner" and semantic_mode != "off" %}
+                <div class="anatomy-reject-option" data-anatomy-training-control>
+                  <label>
+                    <input
+                      type="checkbox"
+                      data-anatomy-training-toggle
+                      {% if item.current.reason_code in anatomy_reason_codes %}checked{% endif %}
+                    >
+                    <span>
+                      <strong>Teach anatomy from this removal</strong>
+                      <small>Enable only when anatomy is why this image is leaving the set.</small>
+                    </span>
+                  </label>
+                  <label>
+                    Defect type
+                    <select
+                      data-anatomy-training-issue
+                      data-saved-anatomy-issue="{{ item.current.reason_code if item.current.reason_code in anatomy_reason_codes else '' }}"
+                    >
+                      <option value="anatomy">Not specified</option>
+                      {% for issue_code in semantic_issue_codes %}
+                        <option
+                          value="{{ issue_code.value }}"
+                          {% if item.current.reason_code == issue_code.value %}selected{% endif %}
+                        >
+                          {{ issue_code.value.replace("_", " ") }}
+                        </option>
+                      {% endfor %}
+                    </select>
+                  </label>
+                </div>
+              {% endif %}
+
+              <details
+                class="decision-details"
+                {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value == "owner" %}open{% endif %}
+              >
+                <summary>
+                  {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value == "owner" %}
+                    Required owner override reason
+                  {% else %}
+                    Add reason or note (optional)
+                  {% endif %}
+                </summary>
+                <div class="decision-fields">
+                  {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value == "owner" %}
+                    <p class="decision-detail">
+                      <strong>Owner override:</strong>
+                      accepting records your attestation. A specific reason is required.
+                    </p>
+                  {% else %}
+                    <label for="reason-{{ item.master.asset_id }}">Reason code</label>
+                    <input
+                      id="reason-{{ item.master.asset_id }}"
+                      name="reason_code"
+                      maxlength="100"
+                      pattern="[a-z][a-z0-9_.-]{0,99}"
+                      value="{{ item.current.reason_code or '' }}"
+                      autocomplete="off"
+                    >
+                  {% endif %}
+
+                  <label for="note-{{ item.master.asset_id }}">
+                    {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value == "owner" %}
+                      Owner override reason
+                    {% else %}
+                      Review note
+                    {% endif %}
+                  </label>
+                  <textarea
+                    id="note-{{ item.master.asset_id }}"
+                    name="note"
+                    maxlength="4000"
+                    rows="3"
+                  >{{ item.current.note or '' }}</textarea>
+                </div>
+              </details>
+              {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value != "owner" %}
+                <p class="muted" id="severe-owner-only-{{ item.master.asset_id }}">
+                  Only an owner can override and accept this high-confidence severe result.
+                </p>
+              {% endif %}
+            </form>
+          {% endif %}
+          <button type="button" class="secondary-button reuse-settings" data-reuse-in-new-set hidden>Use in New set</button>
+          <a class="download" href="{{ item.master.download_url }}">
+            Download exact raw master
+          </a>
+        </div>
+  {% endmacro %}
   <div
     data-review-workspace
     data-review-task-id="{{ summary.task_id }}"
@@ -14,11 +499,10 @@
   <section class="page-header" aria-labelledby="page-heading">
     <div class="page-header-row">
       <div class="page-header-copy">
-        <p class="page-kicker">Image library &amp; final set</p>
+          <p class="page-kicker">Review</p>
         <h1 id="page-heading">{{ release.release_title }}</h1>
         <p class="lede">
-          Frozen release version {{ release.release_version_no }} &middot;
-          {{ summary.ranked_asset_count }} masters &middot; everything starts kept
+            Frozen release version {{ release.release_version_no }} · {{ summary.ranked_asset_count }} images{% if summary.state.value == "open" %} · everything starts kept{% endif %}
         </p>
       </div>
       <button class="primary-button" type="button" data-open-review-viewer>
@@ -274,11 +758,7 @@
     <div class="panel-heading">
       <div>
         <span class="workflow-label">Set progress</span>
-        <h2 id="review-summary-heading">Keep what works, remove what does not</h2>
-        <p class="muted">
-          All images start in the final set. Open full screen and move with the arrow keys;
-          Delete removes an image, while Shift+Delete also teaches the anatomy model.
-        </p>
+          <h2 id="review-summary-heading">Your selection</h2>
       </div>
       <span class="status {{ summary.state.value }}">{{ summary.state.value }}</span>
     </div>
@@ -317,10 +797,7 @@
         {% endif %}
       </div>
       <div><dt>Selected for X</dt><dd>{{ summary.x_selected_count }} / 4</dd></div>
-      <div>
-        <dt>{{ "AI excluded" if semantic_mode == "enforce" else "AI flagged" }}</dt>
-        <dd>{{ semantic_flagged_count }}</dd>
-      </div>
+        {% if semantic_mode != "off" %}<div><dt>Flagged</dt><dd>{{ semantic_flagged_count }}</dd></div>{% endif %}
     </dl>
     {% if summary.semantic_gate.enabled %}
       <details class="review-insights">
@@ -417,7 +894,7 @@
               value="{{ summary.lock_version }}"
             >
             <button class="secondary-button" type="submit">
-              Allow all {{ summary.ranked_asset_count }} ranked images
+              Allow all {{ summary.ranked_asset_count }} images
             </button>
           </form>
         {% endif %}
@@ -566,8 +1043,7 @@
     <div>
       <h2>Review images</h2>
       <p class="muted">
-        Open full screen once, then use Left and Right to move through the set. Delete removes;
-        Shift+Delete removes and adds an anatomy-defect training label. Raw masters are retained.
+        Use ← and → in full screen. Delete removes an image from the selection, not from storage.
       </p>
     </div>
     {% if ai_excluded_count %}
@@ -575,7 +1051,7 @@
     {% endif %}
   </div>
   {% if summary.state.value == "open" %}
-    <nav class="review-filter-bar" aria-label="Filter ranked images" data-review-tools hidden>
+      <nav class="review-filter-bar" aria-label="Filter images" data-review-tools hidden>
       <span>Show</span>
       <button class="filter-chip active" type="button" data-review-filter="all" aria-pressed="true">All <span>{{ summary.ranked_asset_count }}</span></button>
       {% if summary.undecided_count %}<button class="filter-chip" type="button" data-review-filter="undecided" aria-pressed="false">Needs decision <span>{{ summary.undecided_count }}</span></button>{% endif %}
@@ -596,15 +1072,17 @@
     hidden
   >
     <span>Order</span>
-    <button class="filter-chip active" type="button" data-asset-sort="quality" aria-pressed="true">
-      Quality rank
-    </button>
-    <button class="filter-chip" type="button" data-asset-sort="generation" aria-pressed="false">
-      Generation queue
-    </button>
+      <button class="filter-chip active" type="button" data-asset-sort="generation" aria-pressed="true">Batch order</button>
+      <button class="filter-chip" type="button" data-asset-sort="reverse" aria-pressed="false">Reverse</button>
     <output data-asset-sort-status aria-live="polite"></output>
   </nav>
 
+  {% set patterns = {} %}
+  {% set full_grid = request.query_params.get("full_grid") == "1" %}
+  {% set patch = request.headers.get("X-Review-Patch") == "1" %}
+  {% if assets|length > 40 and not full_grid %}
+    <noscript><a href="?full_grid=1">Show controls for all images without JavaScript</a></noscript>
+  {% endif %}
   <ol
     id="review-masters"
     class="asset-grid review-grid"
@@ -631,14 +1109,29 @@
         {% set bucket.started = true %}
       {% endif %}
       {% set decision_value = item.current.decision.value if item.current.decision else "undecided" %}
+      {# The per-image values are data, never interpolated into markup by JavaScript.
+         Leave annotated and semantic cards fully server-rendered. #}
+      {% set simple = semantic_mode == 'off' and not item.semantic_flagged and not item.semantic_meta_advisory and not item.current.reason_code and not item.current.note %}
+      {% set defer_body = simple and (patch or (not full_grid and loop.index > 40)) %}
+      {% set pattern = [summary.state.value, decision_value, item.current.selected_for_x, item.inspected, item.x_selection_idempotency_key is not none]|join('-') %}
+      {% if defer_body and pattern not in patterns %}
+        {% set _ = patterns.update({pattern: [item, decision_value]}) %}
+      {% endif %}
       <li
         id="asset-{{ item.master.asset_id }}"
         class="asset-card decision-{{ decision_value }}{% if item.semantic_flagged %} semantic-flagged{% endif %}{% if item.ai_excluded %} ai-excluded{% endif %}"
         data-review-asset
+        {% if simple %}
+          data-review-pattern="{{ pattern }}"
+          data-decision-key="{{ item.idempotency_key or '' }}"
+          data-x-key="{{ item.x_selection_idempotency_key or '' }}"
+          data-master-download="{{ item.master.download_url }}"
+          data-batch-name="{{ item.master.batch_name }}"
+        {% endif %}
+        {% if defer_body %}data-review-deferred{% endif %}
         data-asset-id="{{ item.master.asset_id }}"
         data-rank="{{ item.master.rank }}"
-        data-score="{{ item.master.score_percent }}"
-        data-quality-order="{{ loop.index }}"
+        data-asset-label="{{ item.master.batch_name }} · image {{ item.master.batch_image_number }}"
         data-batch-index="{{ item.master.batch_index }}"
         data-batch-image-number="{{ item.master.batch_image_number }}"
         data-decision="{{ decision_value }}"
@@ -658,7 +1151,7 @@
                 value="{{ item.master.asset_id }}"
                 form="bulk-action-form"
                 data-asset-select
-                aria-label="Select rank {{ item.master.rank }} for a bulk action"
+                aria-label="Select image {{ item.master.rank }} for a bulk action"
               >
               <span>Select</span>
             </label>
@@ -666,7 +1159,7 @@
           <img
             class="asset-preview"
             src="{{ item.master.preview_url }}"
-            alt="Rank {{ item.master.rank }} generated image"
+            alt="Image {{ item.master.batch_image_number }} in {{ item.master.batch_name }}"
             width="{{ item.master.width }}"
             height="{{ item.master.height }}"
             loading="{{ 'eager' if loop.index <= 2 else 'lazy' }}"
@@ -674,517 +1167,25 @@
             {% if loop.index <= 2 %}fetchpriority="high"{% endif %}
           >
           <span class="asset-rank-badge">#{{ item.master.rank }}</span>
-          <span class="asset-rank-badge asset-score-badge">
-            {{ item.master.score_percent }}
-          </span>
         </div>
-        <div class="asset-body">
-          <div class="rank-line">
-            <span class="rank">Rank {{ item.master.rank }}</span>
-            <span class="score">{{ item.master.score_percent }}</span>
-          </div>
-          <div class="card-status-row" aria-live="polite">
-            <span class="decision-chip batch-chip">
-              {{ item.master.batch_name }} &middot; image {{ item.master.batch_image_number }}
-            </span>
-            <span class="decision-chip {{ decision_value }}" data-review-decision-chip>
-              {{ "kept" if decision_value == "accept" else "rejected" if decision_value == "reject" else decision_value }}
-            </span>
-            <span class="decision-chip review-save-chip" data-review-save-chip hidden></span>
-            <span class="decision-chip{% if item.current.selected_for_x %} x-selected{% endif %}">
-              X: {{ "selected" if item.current.selected_for_x else "not selected" }}
-            </span>
-            <span
-              class="decision-chip inspected"
-              data-inspected-chip
-              {% if not item.inspected %}hidden{% endif %}
-            >Reviewed</span>
-            {% if item.current.revision %}
-              <span class="decision-chip">Revision {{ item.current.revision }}</span>
-            {% endif %}
-            {% if summary.state.value == "open" %}
-              <span
-                class="decision-chip anatomy-provisional"
-                data-anatomy-provisional-chip
-                {% if item.current.reason_code not in anatomy_reason_codes %}hidden{% endif %}
-              >
-                {% if item.current.reason_code in anatomy_reason_codes %}
-                  Anatomy: {{ item.current.reason_code.replace("_", " ") }} &middot; provisional
-                {% endif %}
-              </span>
-            {% endif %}
-            {% if item.semantic_meta_advisory %}
-              <span
-                class="decision-chip anatomy-personalized"
-                data-semantic-meta-advisory="{{ item.semantic_meta_advisory.triage.value }}"
-              >
-                Personalized: {{ item.semantic_meta_advisory.label }}
-              </span>
-            {% endif %}
-          </div>
-          <details class="review-card-details"{% if item.semantic_flagged %} open{% endif %}>
-            <summary>
-              Details &amp; settings
-              <span>{{ "Review recommended" if item.semantic_flagged else "Optional" }}</span>
-            </summary>
-            <div class="review-card-details-body">
-          {% if item.master.explanation_summary %}
-            <details class="quality-details">
-              <summary>Why this image ranked #{{ item.master.rank }}</summary>
-              <ul class="notes">
-                {% for note in item.master.explanation_summary %}
-                  <li>{{ note }}</li>
-                {% endfor %}
-              </ul>
-            </details>
-          {% endif %}
-          <p class="visually-hidden">
-            Current decision: <strong>{{ decision_value }}</strong>
-          </p>
-          {% if item.current.reason_code %}
-            <p class="decision-detail">Reason: {{ item.current.reason_code }}</p>
-          {% endif %}
-          {% if item.current.note %}
-            <p class="decision-detail">Note: {{ item.current.note }}</p>
-          {% endif %}
-
-          <details class="semantic-details{% if item.semantic_flagged %} severe{% endif %}" {% if item.semantic_flagged %}open{% endif %}>
-            <summary>
-              <span>
-                Anatomy check:
-                {% if item.semantic is none %}
-                  not scheduled
-                {% elif item.semantic.state.value == "completed" %}
-                  {{ item.semantic.verdict.value }}
-                {% elif item.semantic.state.value == "pending" %}
-                  queued
-                {% elif item.semantic.state.value == "processing" %}
-                  processing
-                {% elif item.semantic.state.value == "retry_wait" %}
-                  waiting to retry
-                {% else %}
-                  {{ item.semantic.state.value }}
-                {% endif %}
-              </span>
-              <span>{{ "Review recommended" if item.semantic_flagged else "Details" }}</span>
-            </summary>
-            <div class="semantic-status{% if item.semantic_flagged %} severe{% endif %}">
-            {% if item.semantic is none %}
-              {% if summary.semantic_gate.enabled %}
-                <p>
-                  <strong>AI anatomy check:</strong>
-                  not yet scheduled for the current anatomy model.
-                </p>
-              {% else %}
-                <p><strong>AI anatomy check:</strong> not assessed; review manually.</p>
-              {% endif %}
-            {% elif item.semantic.state.value == "completed" %}
-              <p>
-                <strong>AI anatomy check:</strong>
-                {{ item.semantic.verdict.value }}
-                {% if item.semantic.confidence_percent %}
-                  &middot; {{ item.semantic.confidence_percent }} confidence
-                {% endif %}
-              </p>
-              {% if item.semantic.issues %}
-                <div class="semantic-issue-chips" aria-label="Detected anatomy issues">
-                  {% for issue in item.semantic.issues %}
-                    <span class="semantic-issue-chip">
-                      {{ issue.code.value.replace("_", " ") }}
-                      <small>{{ "%.1f%%"|format(issue.confidence_micros / 10000) }}</small>
-                    </span>
-                  {% endfor %}
-                </div>
-              {% endif %}
-            {% elif item.semantic.state.value == "unavailable" %}
-              <p>
-                <strong>AI anatomy check:</strong>
-                explicitly unavailable after bounded processing; review manually.
-              </p>
-            {% elif item.semantic.state.value == "pending" %}
-              <p>
-                <strong>AI anatomy check:</strong>
-                queued and waiting for an anatomy worker.
-              </p>
-            {% elif item.semantic.state.value == "processing" %}
-              <p>
-                <strong>AI anatomy check:</strong>
-                currently processing.
-              </p>
-            {% elif item.semantic.state.value == "retry_wait" %}
-              <p>
-                <strong>AI anatomy check:</strong>
-                waiting for an automatic retry after a temporary failure.
-              </p>
-            {% else %}
-              <p>
-                <strong>AI anatomy check:</strong>
-                {{ item.semantic.state.value.replace("_", " ") }}; review manually.
-              </p>
-            {% endif %}
-            {% if item.semantic_meta_advisory %}
-              <div class="semantic-personalized-advisory">
-                <p>
-                  <strong>Learned advisory:</strong>
-                  {{ item.semantic_meta_advisory.label }}
-                  &middot; {{ item.semantic_meta_advisory.probability_percent }} learned defect
-                  probability
-                </p>
-                <p class="muted">
-                  Learned from your completed owner labels. Advisory only: the original VLM
-                  verdict and calibrated anatomy gate above remain authoritative.
-                </p>
-                <p class="muted">
-                  Model {{ item.semantic_meta_advisory.model_artifact_sha256[:12] }}
-                  &middot; dataset {{ item.semantic_meta_advisory.training_dataset_sha256[:12] }}
-                </p>
-              </div>
-            {% endif %}
-            {% if
-              summary.semantic_gate.enabled
-              and semantic_mode == "enforce"
-              and (
-                item.semantic is none
-                or item.semantic.state.value in ["pending", "processing", "retry_wait"]
-              )
-            %}
-              <p class="muted">
-                Review completion is blocked until this check completes or becomes unavailable.
-              </p>
-            {% elif
-              summary.semantic_gate.enabled
-              and semantic_mode in ["shadow", "assist"]
-              and (
-                item.semantic is none
-                or item.semantic.state.value in ["pending", "processing", "retry_wait"]
-              )
-            %}
-              <p class="muted">
-                This check does not block review completion in {{ semantic_mode }} mode.
-              </p>
-            {% endif %}
-            {% if item.ai_excluded and item.current.semantic_severe_override_attested %}
-              <p><strong>Owner override recorded:</strong> final-set block cleared.</p>
-            {% elif item.ai_excluded and item.current.decision and summary.semantic_gate.enabled %}
-              <p class="muted">
-                Manual decision recorded: {{ item.current.decision.value }}.
-                {% if item.current.decision.value == "accept" %}
-                  The final-set block remains until an owner records an override.
-                {% endif %}
-              </p>
-            {% elif item.ai_excluded and item.current.decision %}
-              <p class="muted">Manual decision recorded: {{ item.current.decision.value }}.</p>
-            {% endif %}
-            </div>
-
-            {% if item.semantic and item.semantic.state.value == "completed" %}
-              <details class="semantic-assessment-meta">
-                <summary>Assessment details</summary>
-                <dl>
-                  <dt>Model</dt>
-                  <dd>{{ item.semantic.model_name }}</dd>
-                  <dt>Revision</dt>
-                  <dd>{{ item.semantic.model_revision }}</dd>
-                  <dt>Assessment</dt>
-                  <dd>{{ item.semantic.assessment_id }}</dd>
-                  {% if item.semantic.completed_at %}
-                    <dt>Completed</dt>
-                    <dd>{{ item.semantic.completed_at }}</dd>
-                  {% endif %}
-                </dl>
-              </details>
-
-              <section class="anatomy-feedback" aria-label="Anatomy calibration feedback">
-                <div class="anatomy-feedback-heading">
-                  <div>
-                    <strong>Your anatomy check</strong>
-                    <p>
-                      {% if item.semantic.verdict.value == "pass" %}
-                        Good confirms the AI pass; Defect marks the pass as incorrect.
-                      {% else %}
-                        Defect confirms the AI flag; Good marks the flag as incorrect.
-                      {% endif %}
-                    </p>
-                  </div>
-                  <span class="anatomy-feedback-mode">{{ semantic_mode }}</span>
-                </div>
-                <p class="anatomy-feedback-learning-copy">
-                  During culling, use Reject + anatomy label for a bad-anatomy image.
-                  The label is provisional while review is open and becomes calibration data
-                  only after you complete the review.
-                  Plain removal only removes an image from the final set and never labels
-                  it as an anatomy defect.
-                </p>
-
-                {% if item.semantic_feedback %}
-                  <div
-                    class="anatomy-feedback-saved agreement-{{ item.semantic_feedback.agreement.value }}"
-                    data-anatomy-feedback-saved
-                    role="status"
-                  >
-                    <strong>
-                      Saved:
-                      {% if item.semantic_feedback.ground_truth.value == "anatomy_good" %}
-                        good anatomy
-                      {% elif item.semantic_feedback.ground_truth.value == "anatomy_defect" %}
-                        defect
-                      {% else %}
-                        unsure
-                      {% endif %}
-                    </strong>
-                    <span>
-                      AI prediction {{ item.semantic_feedback.agreement.value }}
-                      {% if item.semantic_feedback.issue_code %}
-                        &middot; {{ item.semantic_feedback.issue_code.value.replace("_", " ") }}
-                      {% endif %}
-                    </span>
-                  </div>
-                {% elif summary.state.value == "completed" and principal.role.value == "owner" %}
-                  <p class="anatomy-feedback-readonly">
-                    Learning was captured from the keep and anatomy-removal choices made while
-                    reviewing this set; no second labeling pass is required.
-                  </p>
-                {% elif principal.role.value != "owner" %}
-                  <p class="anatomy-feedback-readonly">Only the owner can save calibration labels.</p>
-                {% endif %}
-              </section>
-            {% endif %}
-          </details>
-
-          <details class="decision-details">
-            <summary>Image details</summary>
-            <div class="decision-fields">
-              <dl>
-                <dt>Disposition</dt>
-                <dd>{{ item.master.disposition.replace("_", " ") }}</dd>
-                <dt>Dimensions</dt>
-                <dd>{{ item.master.width }} &times; {{ item.master.height }}</dd>
-                <dt>Asset</dt>
-                <dd>{{ item.master.asset_id }}</dd>
-              </dl>
-            </div>
-          </details>
-
-          <details
-            class="generation-details"
-            data-generation-details
-            data-generation-details-url="/dashboard/assets/{{ item.master.asset_id }}/generation-details"
-          >
-            <summary>Full prompt &amp; generation settings</summary>
-            <div class="generation-details-body" data-generation-details-body>
-              <p
-                class="generation-details-status"
-                data-generation-details-status
-                role="status"
-              >
-                Open this section to load the exact settings for this image.
-              </p>
-              <a
-                class="generation-details-fallback"
-                href="/dashboard/assets/{{ item.master.asset_id }}/generation-details"
-                data-generation-details-fallback
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Open sanitized settings JSON
-              </a>
-            </div>
-          </details>
-            </div>
-          </details>
-
-          {% if item.x_selection_idempotency_key %}
-            <form
-              class="decision-form"
-              method="post"
-              action="/dashboard/review-tasks/{{ summary.task_id }}/x-selections"
-              data-x-selection-form
-              data-asset-id="{{ item.master.asset_id }}"
-            >
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <input
-                type="hidden"
-                name="idempotency_key"
-                value="{{ item.x_selection_idempotency_key }}"
-              >
-              <input
-                type="hidden"
-                name="expected_lock_version"
-                value="{{ summary.lock_version }}"
-              >
-              <input type="hidden" name="asset_id" value="{{ item.master.asset_id }}">
-              <input
-                type="hidden"
-                name="selected"
-                value="{{ 'false' if item.current.selected_for_x else 'true' }}"
-              >
-              {% if decision_value == "accept" or item.current.selected_for_x %}
-                <button
-                  class="secondary-button x-toggle{% if item.current.selected_for_x %} selected{% endif %}"
-                  type="submit"
-                >
-                  {{ "Remove from X" if item.current.selected_for_x else "Select as X teaser" }}
-                </button>
-              {% else %}
-                <p class="decision-help">Keep this image before selecting it as an X teaser.</p>
-              {% endif %}
-            </form>
-          {% endif %}
-          {% if summary.state.value == "open" %}
-            <form
-              class="decision-form"
-              method="post"
-              action="/dashboard/review-tasks/{{ summary.task_id }}/decisions"
-              data-review-decision-form
-              data-asset-id="{{ item.master.asset_id }}"
-            >
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <input
-                type="hidden"
-                name="idempotency_key"
-                value="{{ item.idempotency_key }}"
-              >
-              <input
-                type="hidden"
-                name="expected_lock_version"
-                value="{{ summary.lock_version }}"
-              >
-              <input type="hidden" name="asset_id" value="{{ item.master.asset_id }}">
-
-              {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value == "owner" %}
-                <input
-                  type="hidden"
-                  name="reason_code"
-                  value="{{ semantic_override_reason_code }}"
-                >
-              {% endif %}
-
-              <fieldset>
-                <legend class="visually-hidden">
-                  Save a decision for rank {{ item.master.rank }}
-                </legend>
-                <div class="decision-actions">
-                  <button
-                    class="decision-button accept"
-                    type="submit"
-                    name="decision"
-                    value="accept"
-                    aria-label="Restore rank {{ item.master.rank }} to the final set"
-                    data-decision="accept"
-                    {% if decision_value == "accept" %}hidden{% endif %}
-                    {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value != "owner" %}
-                      disabled
-                      aria-describedby="severe-owner-only-{{ item.master.asset_id }}"
-                    {% endif %}
-                  >Restore to final set</button>
-                  <button
-                    class="decision-button reject"
-                    type="submit"
-                    name="decision"
-                    value="reject"
-                    aria-label="Remove rank {{ item.master.rank }} from the final set"
-                    data-decision="reject"
-                    {% if decision_value == "reject" %}hidden{% endif %}
-                  >Remove from set</button>
-                </div>
-              </fieldset>
-
-              {% if principal.role.value == "owner" and semantic_mode != "off" %}
-                <div class="anatomy-reject-option" data-anatomy-training-control>
-                  <label>
-                    <input
-                      type="checkbox"
-                      data-anatomy-training-toggle
-                      {% if item.current.reason_code in anatomy_reason_codes %}checked{% endif %}
-                    >
-                    <span>
-                      <strong>Teach anatomy from this removal</strong>
-                      <small>Enable only when anatomy is why this image is leaving the set.</small>
-                    </span>
-                  </label>
-                  <label>
-                    Defect type
-                    <select
-                      data-anatomy-training-issue
-                      data-saved-anatomy-issue="{{ item.current.reason_code if item.current.reason_code in anatomy_reason_codes else '' }}"
-                    >
-                      <option value="anatomy">Not specified</option>
-                      {% for issue_code in semantic_issue_codes %}
-                        <option
-                          value="{{ issue_code.value }}"
-                          {% if item.current.reason_code == issue_code.value %}selected{% endif %}
-                        >
-                          {{ issue_code.value.replace("_", " ") }}
-                        </option>
-                      {% endfor %}
-                    </select>
-                  </label>
-                </div>
-              {% endif %}
-
-              <details
-                class="decision-details"
-                {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value == "owner" %}open{% endif %}
-              >
-                <summary>
-                  {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value == "owner" %}
-                    Required owner override reason
-                  {% else %}
-                    Add reason or note (optional)
-                  {% endif %}
-                </summary>
-                <div class="decision-fields">
-                  {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value == "owner" %}
-                    <p class="decision-detail">
-                      <strong>Owner override:</strong>
-                      accepting records your attestation. A specific reason is required.
-                    </p>
-                  {% else %}
-                    <label for="reason-{{ item.master.asset_id }}">Reason code</label>
-                    <input
-                      id="reason-{{ item.master.asset_id }}"
-                      name="reason_code"
-                      maxlength="100"
-                      pattern="[a-z][a-z0-9_.-]{0,99}"
-                      value="{{ item.current.reason_code or '' }}"
-                      autocomplete="off"
-                    >
-                  {% endif %}
-
-                  <label for="note-{{ item.master.asset_id }}">
-                    {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value == "owner" %}
-                      Owner override reason
-                    {% else %}
-                      Review note
-                    {% endif %}
-                  </label>
-                  <textarea
-                    id="note-{{ item.master.asset_id }}"
-                    name="note"
-                    maxlength="4000"
-                    rows="3"
-                  >{{ item.current.note or '' }}</textarea>
-                </div>
-              </details>
-              {% if summary.semantic_gate.enabled and item.ai_excluded and principal.role.value != "owner" %}
-                <p class="muted" id="severe-owner-only-{{ item.master.asset_id }}">
-                  Only an owner can override and accept this high-confidence severe result.
-                </p>
-              {% else %}
-                <p class="decision-help">
-                  Keep includes it, reject removes it from the final set without deleting the
-                  raw master, and hold leaves it for another pass. Anatomy training is optional.
-                </p>
-              {% endif %}
-            </form>
-          {% endif %}
-          <a class="download" href="{{ item.master.download_url }}">
-            Download exact raw master
-          </a>
-        </div>
+        {% if not defer_body %}
+          {{ review_body(item, decision_value) }}
+        {% endif %}
       </li>
     {% endfor %}
   </ol>
+  {% for pattern, entry in patterns.items() %}
+    {% set original, decision_value = entry %}
+    {% set prototype = {
+      "master": {"asset_id":"__ASSET__", "rank":"__RANK__", "width":"__WIDTH__", "height":"__HEIGHT__",
+                 "batch_name":"__BATCH__", "batch_image_number":"__NUMBER__", "download_url":"__DOWNLOAD__"},
+      "current": original.current, "inspected": original.inspected,
+      "semantic_meta_advisory": none, "semantic_flagged": false, "ai_excluded": false,
+      "idempotency_key": "__DECISION_KEY__" if original.idempotency_key else none,
+      "x_selection_idempotency_key": "__X_KEY__" if original.x_selection_idempotency_key else none
+    } %}
+    <template data-review-prototype="{{ pattern }}">{{ review_body(prototype, decision_value) }}</template>
+  {% endfor %}
   <p
     class="review-action-status"
     data-review-action-status

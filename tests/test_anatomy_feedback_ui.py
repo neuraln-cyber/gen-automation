@@ -334,8 +334,8 @@ def test_terminal_review_has_no_second_per_image_anatomy_labeling_step(
     assert "data-anatomy-feedback-form" not in page.text
     assert "data-anatomy-training-control" not in page.text
     if terminal_state == ReviewTaskState.COMPLETED:
-        assert "Learning was captured from the keep and anatomy-removal choices" in page.text
-        assert "no second labeling pass is required" in page.text
+        assert "Review task completed" in page.text
+        assert "Learning was captured" not in page.text
         assert "Good anatomy" not in page.text
     else:
         assert "Review task cancelled" in page.text
@@ -662,7 +662,7 @@ def test_review_page_fails_closed_when_personalized_artifact_is_invalid(
 
     assert page.status_code == 200
     assert "data-semantic-meta-advisory" not in page.text
-    assert "AI anatomy check:" in page.text
+    assert "AI anatomy check:" not in page.text
 
 
 @pytest.mark.parametrize(

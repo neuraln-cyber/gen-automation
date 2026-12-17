@@ -52,7 +52,6 @@ def _options(
     loras: tuple[ArtifactOption, ...],
 ) -> NewSetOptions:
     return NewSetOptions(
-        subjects=(),
         checkpoints=checkpoints,
         loras=loras,
         workflows=(),

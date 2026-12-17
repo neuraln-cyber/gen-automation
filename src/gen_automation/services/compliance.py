@@ -190,12 +190,9 @@ def _validate_workflow(
     return evidence
 
 
-async def validate_release_approvals(
-    session: AsyncSession,
-    specification: ReleaseSpecification,
-) -> ReleaseApprovalSnapshot:
-    """Lock and validate authoritative approvals for one frozen release."""
-
+async def _legacy_subject_evidence(
+    session: AsyncSession, specification: ReleaseSpecification
+) -> list[dict[str, Any]]:
     subject_urls = [str(subject.canonical_source_url) for subject in specification.subjects]
     subject_hashes = [canonical_source_sha256(url) for url in subject_urls]
     subject_rows = list(
@@ -211,7 +208,7 @@ async def validate_release_approvals(
         ).all()
     )
     subjects_by_hash = {approval.canonical_source_sha256: approval for approval in subject_rows}
-    subject_evidence = [
+    return [
         _validate_subject(
             subject,
             subjects_by_hash.get(canonical_source_sha256(str(subject.canonical_source_url))),
@@ -219,6 +216,18 @@ async def validate_release_approvals(
         for subject in specification.subjects
     ]
 
+
+async def validate_release_approvals(
+    session: AsyncSession,
+    specification: ReleaseSpecification,
+) -> ReleaseApprovalSnapshot:
+    """Lock and validate authoritative approvals for one frozen release."""
+
+    legacy_subjects = (
+        await _legacy_subject_evidence(session, specification)
+        if specification.schema_version < 3
+        else None
+    )
     artifact_hashes = [
         specification.checkpoint.sha256,
         *(lora.sha256 for lora in specification.loras),
@@ -302,16 +311,14 @@ async def validate_release_approvals(
     if selected_family.value != GenerationModelFamily.ILLUSTRIOUS.value:
         artifact_license_gate["model_family"] = selected_family.value
     checks: dict[str, dict[str, Any]] = {
-        "adult_subject_gate": {
-            "gate_version": 1,
-            "subjects": subject_evidence,
-        },
         "artifact_license_gate": artifact_license_gate,
         "workflow_integrity_gate": {
             "gate_version": 1,
             "workflow": workflow_evidence,
         },
     }
+    if legacy_subjects is not None:
+        checks["adult_subject_gate"] = {"gate_version": 1, "subjects": legacy_subjects}
     return ReleaseApprovalSnapshot(
         checks=checks,
         sha256=canonical_sha256(checks),

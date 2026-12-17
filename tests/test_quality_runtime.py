@@ -73,7 +73,9 @@ class RuntimeContext:
 
 
 @pytest.fixture
-async def runtime_context(tmp_path: Path) -> AsyncIterator[RuntimeContext]:
+async def runtime_context(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> AsyncIterator[RuntimeContext]:
     database = Database(f"sqlite+aiosqlite:///{(tmp_path / 'quality-runtime.db').as_posix()}")
     await database.create_schema()
     store = MemoryObjectStore(bucket="quality-runtime")
@@ -98,7 +100,7 @@ async def runtime_context(tmp_path: Path) -> AsyncIterator[RuntimeContext]:
         version = ReleaseVersion(
             release_id=release.id,
             version_no=1,
-            specification={"version": 1},
+            specification=getattr(request, "param", {"version": 1}),
             specification_sha256="1" * 64,
             created_by="test",
             created_at=_NOW,
@@ -188,6 +190,23 @@ async def _create_and_claim(
         )
     assert claim is not None
     return claim
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("runtime_context", [{"schema_version": 3}], indirect=True)
+async def test_studio_skips_analysis_even_with_legacy_quality_controller(
+    runtime_context: RuntimeContext,
+) -> None:
+    sessions = runtime_context.database.sessions
+    async with sessions() as session:
+        assert await ensure_next_scoring_run(session, now=_NOW)
+        assert not await ensure_next_scoring_run(session, now=_NOW)
+        assert await session.scalar(select(ScoringRun.state)) == ScoringRunState.COMPLETED
+        assert (
+            list(await session.scalars(select(AssetScore.state))) == [AssetScoreState.SKIPPED] * 2
+        )
+        order = select(AssetRanking.asset_id).order_by(AssetRanking.rank)
+        assert tuple(await session.scalars(order)) == runtime_context.asset_ids
 
 
 @pytest.mark.asyncio

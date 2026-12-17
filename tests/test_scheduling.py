@@ -43,6 +43,7 @@ from gen_automation.services.generation_recovery import (
 from gen_automation.services.scheduling import (
     GenerationSchedulingConflictError,
     dispatch_generation_jobs,
+    has_dispatchable_generation_job,
 )
 from tests.factories import seed_release_approvals, valid_release_payload
 
@@ -102,11 +103,19 @@ async def seed_legacy_null_error_dead_letter(
 
 
 @pytest.fixture
-async def scheduling_context(tmp_path: Path) -> AsyncIterator[SchedulingContext]:
+async def scheduling_context(
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> AsyncIterator[SchedulingContext]:
     database = Database(f"sqlite+aiosqlite:///{(tmp_path / 'scheduling.db').as_posix()}")
     await database.create_schema()
     async with database.sessions() as session:
         payload = valid_release_payload()
+        if getattr(request, "param", None) == "prompt_only":
+            spec = payload["specification"]
+            assert isinstance(spec, dict)
+            spec.pop("subjects")
+            spec["schema_version"] = 3
         specification = ReleaseSpecification.model_validate(payload["specification"])
         await seed_release_approvals(session, payload)
         approval_snapshot = await validate_release_approvals(session, specification)
@@ -142,11 +151,7 @@ async def scheduling_context(tmp_path: Path) -> AsyncIterator[SchedulingContext]
                     checked_by="test",
                     checked_at=NOW,
                 )
-                for check_type in (
-                    "adult_subject_gate",
-                    "artifact_license_gate",
-                    "workflow_integrity_gate",
-                )
+                for check_type in approval_snapshot.checks
             ]
         )
         jobs: list[GenerationJob] = []
@@ -204,6 +209,52 @@ async def scheduling_context(tmp_path: Path) -> AsyncIterator[SchedulingContext]
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("scheduling_context", ["prompt_only"], indirect=True)
+async def test_prompt_only_dispatch_needs_no_registry_entry(
+    scheduling_context: SchedulingContext,
+) -> None:
+    async with scheduling_context.database.sessions() as session:
+        assert await session.scalar(select(SubjectApproval.id)) is None
+        assert set(await session.scalars(select(ComplianceCheck.check_type))) == {
+            "artifact_license_gate",
+            "workflow_integrity_gate",
+        }
+        assert await has_dispatchable_generation_job(session, scheduled_at=NOW)
+        result = await dispatch_generation_jobs(
+            session,
+            salad_deployment_id=scheduling_context.deployment_id,
+            gpu_allocation_enabled=True,
+            max_inflight=1,
+            now=NOW,
+        )
+        assert [item.generation_job_id for item in result.dispatched] == [
+            scheduling_context.job_ids[0]
+        ]
+
+
+@pytest.mark.parametrize("scheduling_context", ["prompt_only"], indirect=True)
+@pytest.mark.parametrize("gate", ["artifact_license_gate", "workflow_integrity_gate"])
+async def test_prompt_only_dispatch_still_requires_model_and_workflow(
+    scheduling_context: SchedulingContext, gate: str
+) -> None:
+    async with scheduling_context.database.sessions() as session:
+        check = await session.scalar(
+            select(ComplianceCheck).where(ComplianceCheck.check_type == gate)
+        )
+        assert check is not None
+        check.result = ComplianceResult.FAILED
+        await session.commit()
+        assert not await has_dispatchable_generation_job(session, scheduled_at=NOW)
+        result = await dispatch_generation_jobs(
+            session,
+            salad_deployment_id=scheduling_context.deployment_id,
+            gpu_allocation_enabled=True,
+            max_inflight=1,
+            now=NOW,
+        )
+        assert result.dispatched == ()
+
+
 async def test_dispatch_prepares_stable_outbox_work_up_to_capacity(
     scheduling_context: SchedulingContext,
 ) -> None:

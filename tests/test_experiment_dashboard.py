@@ -145,8 +145,6 @@ def _automation_form(
         "idempotency_key": _hidden_value(page, "idempotency_key"),
         "slug": slug,
         "title": title,
-        "subject_id": str(options.subjects[0].approval_id),
-        "subject_2_id": "",
         "composition_mode": "single",
         "duo_contract_version": "1",
         "composition_preset_id": "",

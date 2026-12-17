@@ -105,13 +105,13 @@ The UI and frozen release contract separate prompts by responsibility.
 
 Character C fields exist only in Controlled Trio. Exactly-two and exactly-three
 population instructions are system-owned by their respective contracts. The
-preflight warns on `solo`, `1girl`, conflicting person counts, subject triggers
-in the shared scene, or references to another slot's exclusive traits.
+preflight warns on identical prompts, shared character-only tags, and
+population tags such as `solo` or `1girl` in the shared scene.
 
 ### Freeform prompts, wildcards, and batch overrides
 
-The set-level identity and appearance fields are persistent defaults for the
-approved cast. Each character has a separate freeform pose field, while the
+The set-level identity and appearance prompts persist across batches.
+Each character has a separate freeform pose field, while the
 combined pose / interaction field describes coordinated action or contact
 across the complete pair or trio. Camera and framing remain a separate
 freeform field. None of these fields is restricted to the example poses used
@@ -127,7 +127,7 @@ Every batch may override the character identity, pose, and negative fields plus
 the shared interaction and camera. An override left off inherits the set-level
 value. An enabled non-empty override replaces it for that batch; an enabled
 blank override explicitly clears it. This allows back-to-back batches to change
-individual or group posing without changing the approved cast or rebuilding
+individual or group posing without changing character identities or rebuilding
 the set-wide profile.
 
 All currently approved LoRAs remain **shared style LoRAs**. A mask does not
@@ -163,8 +163,8 @@ not the preset name, remain the creative instruction.
 
 ## Controlled Trio v1
 
-Controlled Trio v1 requires exactly three distinct, currently approved,
-clearly-adult fictional subjects. Its approval must explicitly declare the
+Controlled Trio v1 uses separate A, B and C identity prompts.
+Its workflow approval must explicitly declare the
 `controlled_trio_v1` capability; a normal, legacy-couple, or Controlled Duo
 workflow cannot be silently substituted.
 

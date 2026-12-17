@@ -334,7 +334,7 @@ class _GenerationJobParametersV2(_FrozenModel):
     release_specification_sha256: Sha256
     approval_snapshot_sha256: Sha256
     ordinal: int = Field(ge=0)
-    subjects: list[_SubjectSnapshot] = Field(min_length=1, max_length=20)
+    subjects: list[_SubjectSnapshot] = Field(default_factory=list, max_length=20)
     checkpoint: ArtifactSpecification
     loras: list[LoraSpecification] = Field(max_length=MAX_GENERATION_LORAS)
     workflow: WorkflowSpecification
@@ -504,7 +504,7 @@ def _response_payload(
     assert asset.height is not None
     assert asset.image_format is not None
     assert asset.sha256 is not None
-    return {
+    payload: dict[str, object] = {
         "available": True,
         "asset": {
             "id": str(asset.id),
@@ -523,10 +523,6 @@ def _response_payload(
         "provider": {"name": job.provider},
         "output": {"index": asset.output_index},
         "batch": parameters.batch.model_dump(mode="json") if parameters.batch else None,
-        "subjects": [
-            {"name": subject.name, "canonical_age": subject.canonical_age}
-            for subject in parameters.subjects
-        ],
         "composition": _composition_payload(generation),
         "prompts": _prompt_payload(generation, resolution),
         "sampling": {
@@ -597,6 +593,12 @@ def _response_payload(
             "approval_snapshot_sha256": parameters.approval_snapshot_sha256,
         },
     }
+    if parameters.subjects:
+        payload["subjects"] = [
+            {"name": subject.name, "canonical_age": subject.canonical_age}
+            for subject in parameters.subjects
+        ]
+    return payload
 
 
 def _composition_payload(generation: GenerationParameters) -> dict[str, object]:

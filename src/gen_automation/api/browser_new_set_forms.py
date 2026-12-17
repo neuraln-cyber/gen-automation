@@ -30,7 +30,6 @@ _FIELDS = frozenset(
         "idempotency_key",
         "slug",
         "title",
-        "subject_id",
         "checkpoint_id",
         "workflow_id",
         "prompt",
@@ -69,8 +68,6 @@ _OPTIONAL_FIELDS = frozenset(
         "desired_accepted_count",
         "batch_plan",
         "prompt_variables",
-        "subject_2_id",
-        "subject_3_id",
         "composition_mode",
         "duo_contract_version",
         "composition_preset_id",
@@ -157,17 +154,6 @@ async def read_new_set_form(request: Request) -> BrowserNewSetForm:
         command = NewSetSubmission(
             slug=values["slug"],
             title=values["title"],
-            subject_approval_id=_uuid(values["subject_id"], label="Subject"),
-            secondary_subject_approval_id=(
-                _uuid(values["subject_2_id"], label="Second subject")
-                if values.get("subject_2_id")
-                else None
-            ),
-            tertiary_subject_approval_id=(
-                _uuid(values["subject_3_id"], label="Third subject")
-                if values.get("subject_3_id")
-                else None
-            ),
             composition_mode=values.get("composition_mode", "single"),
             duo_contract_version=_integer(
                 values.get("duo_contract_version", "1"),
@@ -503,8 +489,6 @@ def _validation_message(error: ValidationError) -> str:
         "prompt_variables": "Prompt variables",
         "slug": "Set slug",
         "title": "Set title",
-        "secondary_subject_approval_id": "Second subject",
-        "tertiary_subject_approval_id": "Third subject",
         "composition_mode": "Composition",
         "duo_contract_version": "Duo contract",
         "composition_preset_id": "Composition preset",

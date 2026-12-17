@@ -11,7 +11,6 @@ from gen_automation.db.models import (
     AuditEvent,
     IdempotencyRecord,
     ModelArtifactApproval,
-    SubjectApproval,
     WorkflowApproval,
 )
 from gen_automation.db.session import Database
@@ -19,17 +18,15 @@ from gen_automation.domain.compliance_registry import (
     ApprovalEvidence,
     ApprovalRevoke,
     ModelArtifactApprovalCreate,
-    SubjectApprovalCreate,
     WorkflowApprovalCreate,
 )
 from gen_automation.domain.enums import AdminRole, ApprovalStatus, ModelArtifactKind
 from gen_automation.services.compliance_registry import (
     ComplianceRegistryConflictError,
     approve_model_artifact,
-    approve_subject,
     approve_workflow,
     list_current_approvals,
-    revoke_subject,
+    revoke_model_artifact,
 )
 
 NOW = datetime(2026, 7, 28, 18, 0, tzinfo=UTC)
@@ -77,7 +74,9 @@ async def registry_database(tmp_path: Path) -> AsyncIterator[tuple[Database, Adm
         await database.dispose()
 
 
-def _evidence(summary: str = "Reviewed authoritative age and rights records.") -> ApprovalEvidence:
+def _evidence(
+    summary: str = "Reviewed authoritative license and rights records.",
+) -> ApprovalEvidence:
     return ApprovalEvidence(
         summary=summary,
         source_urls=["https://rights.example.test/record"],
@@ -86,22 +85,7 @@ def _evidence(summary: str = "Reviewed authoritative age and rights records.") -
     )
 
 
-def _subject(*, evidence: ApprovalEvidence | None = None) -> SubjectApprovalCreate:
-    return SubjectApprovalCreate(
-        slug="fictional-adult",
-        display_name="Fictional Adult",
-        canonical_source_url="https://canon.example.test/characters/adult",
-        canonical_age=25,
-        clearly_adult=True,
-        is_fictional=True,
-        is_aged_up_minor=False,
-        distribution_rights_approved=True,
-        adult_derivative_rights_approved=True,
-        evidence=evidence or _evidence(),
-    )
-
-
-def _artifact() -> ModelArtifactApprovalCreate:
+def _artifact(*, evidence: ApprovalEvidence | None = None) -> ModelArtifactApprovalCreate:
     return ModelArtifactApprovalCreate(
         artifact_sha256="b" * 64,
         name="Illustrious checkpoint",
@@ -112,7 +96,7 @@ def _artifact() -> ModelArtifactApprovalCreate:
         commercial_use_approved=True,
         adult_use_approved=True,
         safetensors_verified=True,
-        evidence=_evidence("Reviewed model licence and Safetensors scan."),
+        evidence=evidence or _evidence("Reviewed model licence and Safetensors scan."),
     )
 
 
@@ -133,11 +117,11 @@ async def test_registry_versions_replays_revokes_and_audits(
 ) -> None:
     database, owner, _reviewer = registry_database
     async with database.sessions() as session:
-        first = await approve_subject(
+        first = await approve_model_artifact(
             session,
-            command=_subject(),
+            command=_artifact(),
             actor_user_id=owner.id,
-            idempotency_key="subject-create-v1",
+            idempotency_key="model_artifact-create-v1",
             now=NOW,
         )
     assert first.approval_version == 1
@@ -145,18 +129,18 @@ async def test_registry_versions_replays_revokes_and_audits(
     assert first.replayed is False
 
     async with database.sessions() as session:
-        replay = await approve_subject(
+        replay = await approve_model_artifact(
             session,
-            command=_subject(),
+            command=_artifact(),
             actor_user_id=owner.id,
-            idempotency_key="subject-create-v1",
+            idempotency_key="model_artifact-create-v1",
             now=NOW,
         )
-        reaffirmed = await approve_subject(
+        reaffirmed = await approve_model_artifact(
             session,
-            command=_subject(),
+            command=_artifact(),
             actor_user_id=owner.id,
-            idempotency_key="subject-reaffirm-v1",
+            idempotency_key="model_artifact-reaffirm-v1",
             now=NOW,
         )
     assert replay.approval_id == first.approval_id
@@ -164,13 +148,13 @@ async def test_registry_versions_replays_revokes_and_audits(
     assert reaffirmed.approval_id == first.approval_id
     assert reaffirmed.approval_version == 1
 
-    changed_evidence = _evidence("Renewed age and commercial-rights review.")
+    changed_evidence = _evidence("Renewed license and commercial-rights review.")
     async with database.sessions() as session:
-        replacement = await approve_subject(
+        replacement = await approve_model_artifact(
             session,
-            command=_subject(evidence=changed_evidence),
+            command=_artifact(evidence=changed_evidence),
             actor_user_id=owner.id,
-            idempotency_key="subject-create-v2",
+            idempotency_key="model_artifact-create-v2",
             now=NOW,
         )
     assert replacement.approval_version == 2
@@ -180,7 +164,7 @@ async def test_registry_versions_replays_revokes_and_audits(
         history = list(
             (
                 await session.scalars(
-                    select(SubjectApproval).order_by(SubjectApproval.approval_version)
+                    select(ModelArtifactApproval).order_by(ModelArtifactApproval.approval_version)
                 )
             ).all()
         )
@@ -189,7 +173,7 @@ async def test_registry_versions_replays_revokes_and_audits(
             ApprovalStatus.APPROVED,
         ]
         assert [row.is_current for row in history] == [False, True]
-        current = await list_current_approvals(session, registry="subject")
+        current = await list_current_approvals(session, registry="model_artifact")
     assert [row.approval_id for row in current] == [replacement.approval_id]
 
     revocation = ApprovalRevoke(
@@ -198,20 +182,20 @@ async def test_registry_versions_replays_revokes_and_audits(
         note="Renewal is pending.",
     )
     async with database.sessions() as session:
-        revoked = await revoke_subject(
+        revoked = await revoke_model_artifact(
             session,
             approval_id=replacement.approval_id,
             command=revocation,
             actor_user_id=owner.id,
-            idempotency_key="subject-revoke-v2",
+            idempotency_key="model_artifact-revoke-v2",
             now=NOW,
         )
-        replayed_revocation = await revoke_subject(
+        replayed_revocation = await revoke_model_artifact(
             session,
             approval_id=replacement.approval_id,
             command=revocation,
             actor_user_id=owner.id,
-            idempotency_key="subject-revoke-v2",
+            idempotency_key="model_artifact-revoke-v2",
             now=NOW,
         )
     assert revoked.status == ApprovalStatus.REVOKED
@@ -219,7 +203,7 @@ async def test_registry_versions_replays_revokes_and_audits(
     assert replayed_revocation.replayed is True
 
     async with database.sessions() as session:
-        assert await list_current_approvals(session, registry="subject") == ()
+        assert await list_current_approvals(session, registry="model_artifact") == ()
         actions = list(
             (
                 await session.scalars(
@@ -227,9 +211,9 @@ async def test_registry_versions_replays_revokes_and_audits(
                 )
             ).all()
         )
-    assert actions.count("compliance.subject.approved") == 2
-    assert actions.count("compliance.subject.reaffirmed") == 1
-    assert actions.count("compliance.subject.revoked") == 1
+    assert actions.count("compliance.model_artifact.approved") == 2
+    assert actions.count("compliance.model_artifact.reaffirmed") == 1
+    assert actions.count("compliance.model_artifact.revoked") == 1
 
 
 async def test_artifact_workflow_and_actor_guards(
@@ -272,9 +256,9 @@ async def test_artifact_workflow_and_actor_guards(
             ComplianceRegistryConflictError,
             match="active administrator",
         ):
-            await approve_subject(
+            await approve_model_artifact(
                 session,
-                command=_subject(),
+                command=_artifact(),
                 actor_user_id=reviewer.id,
                 idempotency_key="reviewer-forbidden",
                 now=NOW,
@@ -295,11 +279,6 @@ async def test_artifact_workflow_and_actor_guards(
 
 
 def test_registry_commands_fail_closed_on_unsafe_inputs() -> None:
-    subject_payload = _subject().model_dump(mode="json")
-    subject_payload["is_aged_up_minor"] = True
-    with pytest.raises(ValidationError):
-        SubjectApprovalCreate.model_validate(subject_payload)
-
     artifact_payload = _artifact().model_dump(mode="json")
     artifact_payload["storage_key"] = "../checkpoint.safetensors"
     with pytest.raises(ValidationError):
@@ -350,10 +329,10 @@ def test_registry_commands_fail_closed_on_unsafe_inputs() -> None:
             source_urls=["https://user:secret@rights.example.test/record"],
         )
 
-    whitespace_payload = _subject().model_dump(mode="json")
-    whitespace_payload["display_name"] = "   "
+    whitespace_payload = _artifact().model_dump(mode="json")
+    whitespace_payload["name"] = "   "
     with pytest.raises(ValidationError):
-        SubjectApprovalCreate.model_validate(whitespace_payload)
+        ModelArtifactApprovalCreate.model_validate(whitespace_payload)
 
     with pytest.raises(ValidationError):
         ApprovalRevoke(
@@ -368,16 +347,18 @@ async def test_current_registry_reads_fail_closed_on_tampered_evidence(
 ) -> None:
     database, owner, _reviewer = registry_database
     async with database.sessions() as session:
-        await approve_subject(
+        await approve_model_artifact(
             session,
-            command=_subject(),
+            command=_artifact(),
             actor_user_id=owner.id,
-            idempotency_key="subject-before-tamper",
+            idempotency_key="model_artifact-before-tamper",
             now=NOW,
         )
 
     async with database.sessions() as session:
-        stored = await session.scalar(select(SubjectApproval).where(SubjectApproval.is_current))
+        stored = await session.scalar(
+            select(ModelArtifactApproval).where(ModelArtifactApproval.is_current)
+        )
         assert stored is not None
         stored.evidence = {
             **stored.evidence,
@@ -387,27 +368,27 @@ async def test_current_registry_reads_fail_closed_on_tampered_evidence(
 
     async with database.sessions() as session:
         with pytest.raises(ComplianceRegistryConflictError, match="integrity"):
-            await list_current_approvals(session, registry="subject")
+            await list_current_approvals(session, registry="model_artifact")
 
 
 async def test_idempotency_replay_rejects_naive_persisted_timestamp(
     registry_database: tuple[Database, AdminUser, AdminUser],
 ) -> None:
     database, owner, _reviewer = registry_database
-    command = _subject()
+    command = _artifact()
     async with database.sessions() as session:
-        await approve_subject(
+        await approve_model_artifact(
             session,
             command=command,
             actor_user_id=owner.id,
-            idempotency_key="subject-invalid-replay",
+            idempotency_key="model_artifact-invalid-replay",
             now=NOW,
         )
 
     async with database.sessions() as session:
         record = await session.scalar(
             select(IdempotencyRecord).where(
-                IdempotencyRecord.idempotency_key == "subject-invalid-replay"
+                IdempotencyRecord.idempotency_key == "model_artifact-invalid-replay"
             )
         )
         assert record is not None
@@ -419,10 +400,10 @@ async def test_idempotency_replay_rejects_naive_persisted_timestamp(
 
     async with database.sessions() as session:
         with pytest.raises(ComplianceRegistryConflictError, match="idempotency record"):
-            await approve_subject(
+            await approve_model_artifact(
                 session,
                 command=command,
                 actor_user_id=owner.id,
-                idempotency_key="subject-invalid-replay",
+                idempotency_key="model_artifact-invalid-replay",
                 now=NOW,
             )

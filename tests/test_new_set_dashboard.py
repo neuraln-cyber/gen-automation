@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from gen_automation.db.models import (
+    ComplianceCheck,
     GenerationJob,
     Project,
     Release,
@@ -107,6 +108,8 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
     payload = deepcopy(valid_release_payload())
     specification = payload["specification"]
     assert isinstance(specification, dict)
+    specification.pop("subjects")
+    specification["schema_version"] = 3
     specification["loras"] = [
         {
             "name": "Portrait Style",
@@ -146,20 +149,20 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
             return await list_new_set_options(session)
 
     options = client.portal.call(seed_and_read_options)
-    assert len(options.subjects) == 1
+    assert options.ready
     assert len(options.checkpoints) == 1
     assert len(options.loras) == 2
     assert len(options.workflows) == 1
 
     page = client.get("/dashboard/new-set")
     assert page.status_code == 200
-    assert "Approved Adult Character" in page.text
+    assert "Approved Adult Character" not in page.text
     assert ">Characters</strong>" in page.text
     assert "Two characters" in page.text
     assert "Three characters" not in page.text
     assert "Swap complete A / B" in page.text
     assert 'name="composition_mode"' in page.text
-    assert 'name="subject_2_id"' in page.text
+    assert "data-character-subject" not in page.text
     assert 'name="character_a_prompt"' in page.text
     assert 'name="character_b_prompt"' in page.text
     assert 'name="character_a_pose_prompt"' in page.text
@@ -211,8 +214,8 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
     assert "Starts with the shared negative prompt" in batch_template
     assert "data-batch-sequence-input" in page.text
     assert "data-batch-sequence-apply" in page.text
-    assert "50 sfw" in page.text
-    assert "100 nnsfw" in page.text
+    assert "12 daylight" in page.text
+    assert "12 sunset" in page.text
     assert 'id="lora-selection-template"' in page.text
     assert "data-lora-picker" in page.text
     assert "data-lora-search" in page.text
@@ -237,7 +240,7 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
     assert (
         'min="-1" max="9223372036854775807" placeholder="Blank inherits; -1 randomizes every image"'
     ) in batch_template
-    assert "Saved on this device" in page.text
+    assert "Saved in this browser" in page.text
     assert page.text.count("data-lora-option\n") == 2
     assert page.text.count("data-lora-native-slot>") == 16
     assert 'data-max-selections-illustrious="8"' in page.text
@@ -253,7 +256,6 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
         "idempotency_key": _hidden_value(page.text, "idempotency_key"),
         "slug": "character-july-set",
         "title": "Character July Set",
-        "subject_id": str(options.subjects[0].approval_id),
         "checkpoint_id": str(options.checkpoints[0].approval_id),
         "workflow_id": str(options.workflows[0].approval_id),
         "lora_1_id": str(options.loras[0].approval_id),
@@ -315,6 +317,8 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
                     await session.scalars(select(GenerationJob).order_by(GenerationJob.logical_key))
                 ).all()
             )
+            checks = set(await session.scalars(select(ComplianceCheck.check_type)))
+            assert checks == {"artifact_license_gate", "workflow_integrity_gate"}
             return projects, releases, version, jobs
 
     projects, releases, version, jobs = client.portal.call(read_created_state)
@@ -323,6 +327,9 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
     assert releases[0].phase == ReleasePhase.READY
     assert releases[0].desired_accepted_count == 12
     assert len(jobs) == 3
+    assert version.specification["schema_version"] == 3
+    assert "subjects" not in version.specification
+    assert all("subjects" not in job.parameters for job in jobs)
     assert version.specification["generation"]["cfg"] == 6.5
     assert version.specification["generation"]["hires_scale"] == 1.75
     assert version.specification["generation"]["hires_upscale_method"] == "bicubic"

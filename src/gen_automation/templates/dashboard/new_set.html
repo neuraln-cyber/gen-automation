@@ -89,7 +89,6 @@
 
 {% block content %}
   <div class="automation-create{% if experiment_mode %} experiment-lab-workspace{% endif %}"{% if experiment_mode %} data-experiment-lab-workspace{% endif %}>
-  <a class="back automation-back" href="/dashboard">&larr; All sets</a>
   <header class="page-header new-automation-header">
     <div class="page-header-row">
       <div class="page-header-copy">
@@ -104,8 +103,7 @@
           {% if experiment_mode %}
             Generate, inspect, and refine Illustrious or Anima without leaving the workspace.
             Every result keeps its exact prompt, model, LoRA, wildcard, and sampling settings.
-          {% else %}
-            Choose a look, build the queue, then launch.
+          {% else %}Choose a preset or start with your own prompts.
           {% endif %}
         </p>
       </div>
@@ -123,10 +121,10 @@
         <a href="#batch-builder"><span>3</span> Queue</a>
         <a href="#experiment-output"><span>4</span> Results</a>
       {% else %}
-        <a href="#set-details"><span>1</span> Set details</a>
-        <a href="#generation-setup"><span>2</span> Generation</a>
-        <a href="#batch-builder"><span>3</span> Batches</a>
-        <a href="#final-set-target"><span>4</span> Finish</a>
+        <a href="#set-details">Set &amp; presets</a>
+        <a href="#generation-setup">Model</a>
+        <a href="#batch-builder">Prompts</a>
+        <a href="#image-settings">Settings</a>
       {% endif %}
     </nav>
   </header>
@@ -176,7 +174,7 @@
   {% if not options.ready %}
     <section class="panel review-entry automation-readiness-warning">
       <h2>Setup needed</h2>
-      <p class="muted">Add an approved subject, checkpoint, and workflow before queueing.</p>
+      <p class="muted">Add a compatible checkpoint and workflow before queueing.</p>
     </section>
   {% endif %}
 
@@ -187,7 +185,7 @@
     autocomplete="off"
     data-automation-form
     {% if experiment_mode %}data-experiment-lab-form{% endif %}
-    {% if experiment_mode %}data-composition-mode="{{ form_values['composition_mode'] }}"{% endif %}
+    data-composition-mode="{{ form_values['composition_mode'] }}"
     {% if experiment_release %}data-experiment-release-id="{{ experiment_release.release_id }}"{% endif %}
     data-automation-draft-scope="{{ 'experiment' if experiment_mode else 'automation' }}"
     data-signed-outputs-per-job-cap="{{ max_safe_outputs_per_signed_generation_job }}"
@@ -238,13 +236,6 @@
         {% if not experiment_mode %}
         <fieldset class="step-panel automation-identity-panel" id="set-details">
           <legend class="visually-hidden">Set details</legend>
-          <div class="automation-panel-heading">
-            <div>
-              <span class="automation-section-label">{{ 'Workspace' if experiment_mode else 'Set details' }}</span>
-              <h2>{{ 'Experiment identity' if experiment_mode else 'Name this set' }}</h2>
-            </div>
-            <span class="automation-panel-hint">{{ 'Optional · generated automatically' if experiment_mode else 'Autosaved locally' }}</span>
-          </div>
           <div class="automation-title-row">
             <label class="automation-title-field">
               {{ 'Experiment name' if experiment_mode else 'Set name' }}
@@ -254,7 +245,7 @@
                 value="{{ form_values['title'] }}"
                 minlength="1"
                 maxlength="300"
-                placeholder="{{ 'Optional · e.g. Anima LoRA weight test' if experiment_mode else 'Tsunade · August set' }}"
+                placeholder="{{ 'Optional · e.g. Anima LoRA weight test' if experiment_mode else 'e.g. Neon streets' }}"
                 data-title-input
                 required
               >
@@ -270,53 +261,86 @@
                   minlength="1"
                   maxlength="80"
                   pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-                  placeholder="tsunade-august-set"
+                  placeholder="neon-streets"
                   data-slug-input
                   required
                 >
               </label>
             </details>
           </div>
+          {% include "dashboard/_presets.html" %}
         </fieldset>
         {% endif %}
 
         <fieldset class="step-panel automation-profile-panel" id="generation-setup">
-          <legend class="visually-hidden">Approved generation inputs</legend>
-          <div class="automation-panel-heading">
-            <div>
-              <span class="automation-section-label">Generation</span>
-              <h2>Choose the look</h2>
-            </div>
-          </div>
-          <section class="settings-preset-bar" data-automation-presets aria-labelledby="settings-presets-heading">
-            <div class="settings-preset-copy">
-              <strong id="settings-presets-heading">Set presets</strong>
-              <span>Generation setup + every named batch and prompt &middot; Saved on this device</span>
-            </div>
-            <label class="settings-preset-select">
-              <span class="visually-hidden">Saved set preset</span>
-              <select data-automation-preset-select aria-label="Saved set preset">
-                <option value="">No saved presets</option>
+          <legend class="visually-hidden">Model and composition</legend>
+          {% if experiment_mode %}{% include "dashboard/_presets.html" %}{% endif %}
+          <div class="form-grid studio-models">
+            <label>
+              Model family
+              <select data-model-family-picker aria-describedby="model-family-help">
+                {% if not options.model_families %}<option value="">No compatible model families</option>{% endif %}
+                {% for family in options.model_families %}
+                  <option value="{{ family.value }}">{{ family.value | capitalize }}</option>
+                {% endfor %}
+              </select>
+              <small id="model-family-help" class="visually-hidden">Filters compatible checkpoints and workflows.</small>
+            </label>
+            <label>
+              Checkpoint
+              <select name="checkpoint_id" required>
+                {% if not options.checkpoints %}<option value="">No checkpoints available</option>{% endif %}
+                {% for checkpoint in options.checkpoints %}
+                  <option
+                    value="{{ checkpoint.approval_id }}"
+                    data-checkpoint-name="{{ checkpoint.name }}"
+                    data-checkpoint-sha256="{{ checkpoint.sha256 }}"
+                    data-model-family="{{ checkpoint.model_family.value }}"
+                    {% if form_values['checkpoint_id'] == checkpoint.approval_id|string %}selected{% endif %}
+                  >{{ checkpoint.name }}</option>
+                {% endfor %}
               </select>
             </label>
-            <button class="secondary-button" type="button" data-automation-preset-load disabled>Load</button>
-            <details class="settings-preset-manage">
-              <summary>More</summary>
-              <div class="settings-preset-manage-body">
-                <label class="settings-preset-name">
-                  <span class="visually-hidden">New preset name</span>
-                  <input type="text" maxlength="80" placeholder="Preset name" aria-label="Preset name" data-automation-preset-name>
-                </label>
-                <button class="secondary-button" type="button" data-automation-preset-save>Save preset</button>
-                <button class="secondary-button" type="button" data-automation-preset-export>Export</button>
-                <button class="secondary-button" type="button" data-automation-preset-import>Import</button>
-                <input type="file" accept="application/json,.json" data-automation-preset-import-file hidden>
-                <button class="text-button danger" type="button" data-automation-preset-delete disabled>Delete</button>
-              </div>
-            </details>
-            <output class="settings-preset-status" data-automation-preset-status aria-live="polite" aria-atomic="true"></output>
-          </section>
-          {% include "dashboard/_prompt_variables.html" %}
+            <label>
+              Workflow
+              <select name="workflow_id" data-workflow-profile required>
+                {% if not options.workflows %}<option value="">No workflows available</option>{% endif %}
+                {% for workflow in options.workflows %}
+                  <option
+                    value="{{ workflow.approval_id }}"
+                    data-workflow-name="{{ workflow.name }}"
+                    data-workflow-version="{{ workflow.version }}"
+                    data-workflow-sha256="{{ workflow.sha256 }}"
+                    data-model-family="{{ workflow.model_family.value }}"
+                    data-upscaler-enabled="{{ 'true' if workflow.has_hires_pass else 'false' }}"
+                    data-detailer-enabled="{{ 'true' if workflow.has_face_detailer else 'false' }}"
+                    data-detailer-steps="{{ 'true' if workflow.supports_detailer_steps else 'false' }}"
+                    data-regional-prompting="{{ 'true' if workflow.has_regional_prompting else 'false' }}"
+                    data-duo-contract-v2="{{ 'true' if workflow.supports_controlled_duo_v2|default(false) else 'false' }}"
+                    data-trio-contract-v1="{{ 'true' if workflow.supports_controlled_trio_v1|default(false) else 'false' }}"
+                    data-duo-strict-isolation="{{ 'true' if workflow.supports_duo_strict_isolation|default(false) else 'false' }}"
+                    data-duo-quality-high="{{ 'true' if workflow.supports_duo_high_quality|default(false) else 'false' }}"
+                    {% if form_values['workflow_id'] == workflow.approval_id|string %}selected{% endif %}
+                  >{{ workflow.name }} &middot; v{{ workflow.version }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label class="upscaler-toggle-field" data-upscaler-control hidden>
+              Full-image upscaler / hires.fix
+              <span class="upscaler-toggle-control">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  data-upscaler-toggle
+                  aria-describedby="upscaler-toggle-description"
+                >
+                <strong data-upscaler-toggle-label>Off</strong>
+              </span>
+              <small id="upscaler-toggle-description" data-upscaler-toggle-description>
+                Off uses the base workflow with no upscale node.
+              </small>
+            </label>
+          </div>
           {% set trio_available = options.workflows | selectattr('supports_controlled_trio_v1') | list | length > 0 %}
           <section class="composition-builder" data-composition-builder data-new-set-composition data-controlled-duo-builder data-trio-available="{{ 'true' if trio_available else 'false' }}">
             <div class="composition-heading">
@@ -336,7 +360,6 @@
                     type="radio"
                     name="composition_mode"
                     value="duo"
-                    {% if options.subjects|length < 2 %}disabled{% endif %}
                     {% if form_values['composition_mode'] == 'duo' %}checked{% endif %}
                   >
                   <span>Two characters</span>
@@ -347,7 +370,6 @@
                       type="radio"
                       name="composition_mode"
                       value="trio"
-                      {% if options.subjects|length < 3 %}disabled{% endif %}
                       {% if form_values['composition_mode'] == 'trio' %}checked{% endif %}
                     >
                     <span>Three characters</span>
@@ -359,23 +381,9 @@
             <div class="character-composition-grid">
               <article class="character-composition-card" data-character-card="a">
                 <div class="character-card-heading">
-                  <strong data-character-side-a>Character</strong>
-                  <span data-character-position-a hidden>Region A</span>
+                  <strong>Character A</strong>
+                  <span>Region A</span>
                 </div>
-                <label>
-                  <span class="visually-hidden">First adult fictional subject</span>
-                  <select name="subject_id" data-character-subject="a" required>
-                    {% if not options.subjects %}<option value="">No approved subjects</option>{% endif %}
-                    {% for subject in options.subjects %}
-                      <option
-                        value="{{ subject.approval_id }}"
-                        data-subject-name="{{ subject.name }}"
-                        data-subject-slug="{{ subject.slug }}"
-                        {% if form_values['subject_id'] == subject.approval_id|string %}selected{% endif %}
-                      >{{ subject.name }} &middot; age {{ subject.canonical_age }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
                 <label class="character-region-prompt" data-character-prompt-field hidden>
                   A &middot; identity &amp; appearance
                   <textarea
@@ -446,20 +454,6 @@
                   <strong>Character B</strong>
                   <span>Region B</span>
                 </div>
-                <label>
-                  <span class="visually-hidden">Second adult fictional subject</span>
-                  <select name="subject_2_id" data-character-subject="b">
-                    <option value="">Choose second character</option>
-                    {% for subject in options.subjects %}
-                      <option
-                        value="{{ subject.approval_id }}"
-                        data-subject-name="{{ subject.name }}"
-                        data-subject-slug="{{ subject.slug }}"
-                        {% if form_values['subject_2_id'] == subject.approval_id|string %}selected{% endif %}
-                      >{{ subject.name }} &middot; age {{ subject.canonical_age }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
                 <label class="character-region-prompt" data-character-prompt-field>
                   B &middot; identity &amp; appearance
                   <textarea
@@ -530,20 +524,6 @@
                   <strong>Character C</strong>
                   <span>Region C</span>
                 </div>
-                <label>
-                  <span class="visually-hidden">Third adult fictional subject</span>
-                  <select name="subject_3_id" data-character-subject="c" disabled>
-                    <option value="">Choose third character</option>
-                    {% for subject in options.subjects %}
-                      <option
-                        value="{{ subject.approval_id }}"
-                        data-subject-name="{{ subject.name }}"
-                        data-subject-slug="{{ subject.slug }}"
-                        {% if form_values.get('subject_3_id', '') == subject.approval_id|string %}selected{% endif %}
-                      >{{ subject.name }} &middot; age {{ subject.canonical_age }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
                 <label class="character-region-prompt" data-character-prompt-field>
                   C &middot; identity &amp; appearance
                   <textarea
@@ -612,80 +592,6 @@
             </div>
             {% include "dashboard/_controlled_duo_controls.html" %}
           </section>
-
-          <div class="form-grid">
-            <label>
-              Model family
-              <select data-model-family-picker aria-describedby="model-family-help">
-                {% if not options.model_families %}<option value="">No compatible model families</option>{% endif %}
-                {% for family in options.model_families %}
-                  <option value="{{ family.value }}">{{ family.value | capitalize }}</option>
-                {% endfor %}
-              </select>
-              <small id="model-family-help">
-                {% if experiment_mode %}
-                  Experiment Lab adds explicit warm-session controls for focused Anima testing.
-                {% else %}
-                  Anima is available here with the same prompt, wildcard, style, LoRA, and batch tools.
-                {% endif %}
-              </small>
-            </label>
-            <label>
-              Checkpoint
-              <select name="checkpoint_id" required>
-                {% if not options.checkpoints %}<option value="">No approved checkpoints</option>{% endif %}
-                {% for checkpoint in options.checkpoints %}
-                  <option
-                    value="{{ checkpoint.approval_id }}"
-                    data-checkpoint-name="{{ checkpoint.name }}"
-                    data-checkpoint-sha256="{{ checkpoint.sha256 }}"
-                    data-model-family="{{ checkpoint.model_family.value }}"
-                    {% if form_values['checkpoint_id'] == checkpoint.approval_id|string %}selected{% endif %}
-                  >{{ checkpoint.name }}</option>
-                {% endfor %}
-              </select>
-            </label>
-            <label>
-              Workflow
-              <select name="workflow_id" data-workflow-profile required>
-                {% if not options.workflows %}<option value="">No approved workflows</option>{% endif %}
-                {% for workflow in options.workflows %}
-                  <option
-                    value="{{ workflow.approval_id }}"
-                    data-workflow-name="{{ workflow.name }}"
-                    data-workflow-version="{{ workflow.version }}"
-                    data-workflow-sha256="{{ workflow.sha256 }}"
-                    data-model-family="{{ workflow.model_family.value }}"
-                    data-upscaler-enabled="{{ 'true' if workflow.has_hires_pass else 'false' }}"
-                    data-detailer-enabled="{{ 'true' if workflow.has_face_detailer else 'false' }}"
-                    data-detailer-steps="{{ 'true' if workflow.supports_detailer_steps else 'false' }}"
-                    data-regional-prompting="{{ 'true' if workflow.has_regional_prompting else 'false' }}"
-                    data-duo-contract-v2="{{ 'true' if workflow.supports_controlled_duo_v2|default(false) else 'false' }}"
-                    data-trio-contract-v1="{{ 'true' if workflow.supports_controlled_trio_v1|default(false) else 'false' }}"
-                    data-duo-strict-isolation="{{ 'true' if workflow.supports_duo_strict_isolation|default(false) else 'false' }}"
-                    data-duo-quality-high="{{ 'true' if workflow.supports_duo_high_quality|default(false) else 'false' }}"
-                    {% if form_values['workflow_id'] == workflow.approval_id|string %}selected{% endif %}
-                  >{{ workflow.name }} &middot; v{{ workflow.version }}</option>
-                {% endfor %}
-              </select>
-            </label>
-            <label class="upscaler-toggle-field" data-upscaler-control hidden>
-              Full-image upscaler / hires.fix
-              <span class="upscaler-toggle-control">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  data-upscaler-toggle
-                  aria-describedby="upscaler-toggle-description"
-                >
-                <strong data-upscaler-toggle-label>Off</strong>
-              </span>
-              <small id="upscaler-toggle-description" data-upscaler-toggle-description>
-                Off uses the base workflow with no upscale node.
-              </small>
-            </label>
-          </div>
-
           <details class="form-disclosure"{% if experiment_mode %} open{% endif %}>
             <summary>LoRA stack <span data-lora-summary>Optional &middot; up to {{ max_illustrious_loras }}</span></summary>
             <div class="disclosure-body">
@@ -804,8 +710,57 @@
             </div>
           </details>
         </fieldset>
+          {% include "dashboard/_prompt_variables.html" %}
+        <fieldset class="step-panel batch-builder-panel automation-batches-panel" id="batch-builder" hidden>
+          <legend class="visually-hidden">Batch queue</legend>
+          <div class="section-heading">
+            <div class="automation-panel-heading">
+              <div>
+                <span class="automation-section-label">{{ 'Generation queue' if experiment_mode else 'Ordered queue' }}</span>
+                <h2>{{ 'Prompt runs' if experiment_mode else 'Batches' }}</h2>
+              </div>
+              <span class="automation-queue-count" data-queue-summary>1 batch &middot; 0 images</span>
+            </div>
+            <div class="batch-queue-heading-actions">
+              <button class="primary-button compact-action" type="button" data-add-batch>+ Add batch</button>
+              <button class="secondary-button compact-action" type="button" data-collapse-batches>Collapse all</button>
+            </div>
+          </div>
 
-        <details class="step-panel form-disclosure automation-settings-panel"{% if experiment_mode %} open{% endif %}>
+          <details class="compact-disclosure batch-sequence-builder" data-batch-sequence-builder>
+            <summary>Quick add a wildcard sequence</summary>
+            <div class="disclosure-body">
+              <label>
+                One batch per line: <code>count wildcard</code>
+                <textarea
+                  rows="5"
+                  spellcheck="false"
+                  placeholder="12 daylight&#10;12 sunset"
+                  data-batch-sequence-input
+                ></textarea>
+              </label>
+              <div class="batch-sequence-actions">
+                <button class="secondary-button" type="button" data-batch-sequence-apply>
+                  Build sequence
+                </button>
+                <output data-batch-sequence-status aria-live="polite"></output>
+              </div>
+            </div>
+          </details>
+
+          <div
+            class="batch-queue"
+            id="batch-list"
+            aria-live="polite"
+            aria-relevant="additions removals"
+          ></div>
+
+          <div class="batch-queue-footer">
+            <button class="secondary-button" type="button" data-add-batch>+ Add another batch</button>
+          </div>
+        </fieldset>
+
+        <details id="image-settings" class="step-panel form-disclosure automation-settings-panel"{% if experiment_mode %} open{% endif %}>
           <summary class="automation-settings-summary">
             <span>
               <small class="automation-section-label">Generation</small>
@@ -844,6 +799,7 @@
             </label>
           </div>
 
+          <button type="button" class="secondary-button" data-swap-size>Swap width &amp; height</button>
           <details class="form-disclosure">
             <summary>Sampler and CLIP <span>Advanced</span></summary>
             <div class="disclosure-body form-grid">
@@ -933,59 +889,9 @@
           </details>
           </div>
         </details>
-
         {% if not experiment_mode %}
           {{ prompt_defaults_panel(form_values) }}
         {% endif %}
-
-        <fieldset class="step-panel batch-builder-panel automation-batches-panel" id="batch-builder" hidden>
-          <legend class="visually-hidden">Batch queue</legend>
-          <div class="section-heading">
-            <div class="automation-panel-heading">
-              <div>
-                <span class="automation-section-label">{{ 'Generation queue' if experiment_mode else 'Ordered queue' }}</span>
-                <h2>{{ 'Prompt runs' if experiment_mode else 'Batches' }}</h2>
-              </div>
-              <span class="automation-queue-count" data-queue-summary>1 batch &middot; 0 images</span>
-            </div>
-            <div class="batch-queue-heading-actions">
-              <button class="primary-button compact-action" type="button" data-add-batch>+ Add batch</button>
-              <button class="secondary-button compact-action" type="button" data-collapse-batches>Collapse all</button>
-            </div>
-          </div>
-
-          <details class="compact-disclosure batch-sequence-builder" data-batch-sequence-builder>
-            <summary>Quick add a wildcard sequence</summary>
-            <div class="disclosure-body">
-              <label>
-                One batch per line: <code>count wildcard</code>
-                <textarea
-                  rows="5"
-                  spellcheck="false"
-                  placeholder="50 sfw&#10;100 nnsfw&#10;50 nsfw&#10;20 oral&#10;100 reworked&#10;20 group"
-                  data-batch-sequence-input
-                ></textarea>
-              </label>
-              <div class="batch-sequence-actions">
-                <button class="secondary-button" type="button" data-batch-sequence-apply>
-                  Build sequence
-                </button>
-                <output data-batch-sequence-status aria-live="polite"></output>
-              </div>
-            </div>
-          </details>
-
-          <div
-            class="batch-queue"
-            id="batch-list"
-            aria-live="polite"
-            aria-relevant="additions removals"
-          ></div>
-
-          <div class="batch-queue-footer">
-            <button class="secondary-button" type="button" data-add-batch>+ Add another batch</button>
-          </div>
-        </fieldset>
 
         <noscript>
           <section class="panel">
@@ -998,7 +904,7 @@
         </noscript>
 
         <details class="step-panel form-disclosure legacy-plan-size automation-target-panel">
-          <summary>Cloud efficiency <span>Advanced</span></summary>
+          <summary>GPU batching <span>Advanced</span></summary>
           <div class="disclosure-body">
             <div class="form-grid">
             <label>
@@ -1078,8 +984,13 @@
           <div class="automation-panel-heading">
             <div>
               <span class="automation-section-label">{{ 'Generate' if experiment_mode else 'Final step' }}</span>
-              <h2>{{ 'Run current queue' if experiment_mode else 'Launch' }}</h2>
+              <h2>{{ 'Run current queue' if experiment_mode else 'Set summary' }}</h2>
             </div>
+          </div>
+          <div class="studio-specs" data-studio-specs hidden>
+            <strong data-studio-model></strong>
+            <span data-studio-dimensions></span>
+            <span data-studio-sampler></span>
           </div>
           <dl class="automation-totals" aria-live="polite">
             <div><dt>Batches</dt><dd id="summary-batches">1</dd></div>
@@ -1091,13 +1002,7 @@
             Add a prompt and image count to prepare this set.
           </p>
           {% if not experiment_mode %}
-            <details class="summary-help">
-              <summary>How the final set works</summary>
-              <p class="decision-help">
-                Fresh queues default to a 250-image cap, which you can edit anytime. For example:
-                generate 400; keep the best 250. Other masters may remain undecided.
-              </p>
-            </details>
+            <nav class="studio-batch-links" data-batch-links aria-label="Go to batch" hidden></nav>
           {% endif %}
           <div class="automation-draft-row">
             <span data-automation-draft-status>Draft autosaves on this device.</span>

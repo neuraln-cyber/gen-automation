@@ -92,12 +92,48 @@
     applyDensity(storedDensity());
   }
 
+  // Invalidate on grid replacements, sorting and filtering, not on changes to
+  // inspection chips or forms. takeRecords handles keyboard events in the same turn.
+  let reviewIndex = null;
+  let gridObserver = null;
+
+  function invalidateReviewIndex() {
+    gridObserver?.disconnect();
+    reviewIndex = null;
+  }
+
+  function reviewCards() {
+    const grid = reviewIndex?.grid.isConnected
+      ? reviewIndex.grid : document.querySelector("[data-review-grid]");
+    if (!grid || typeof MutationObserver !== "function") return null;
+    if (reviewIndex?.grid === grid && !gridObserver.takeRecords().length) return reviewIndex;
+    invalidateReviewIndex();
+    const cards = Array.from(grid.querySelectorAll(".asset-card"));
+    const byId = new Map(cards.map((card) => [card.dataset.assetId, card]));
+    gridObserver = new MutationObserver(invalidateReviewIndex);
+    gridObserver.observe(grid, { childList: true });
+    const visibility = { attributes: true, attributeFilter: ["hidden", "aria-hidden"] };
+    for (const card of cards) gridObserver.observe(card, visibility);
+    for (let node = grid; node; node = node.parentElement) gridObserver.observe(node, {
+      ...visibility, childList: node === grid,
+    });
+    reviewIndex = { grid, cards, byId, visible: null };
+    return reviewIndex;
+  }
+
   function assetCards() {
-    return Array.from(
+    return reviewCards()?.cards ?? Array.from(
       document.querySelectorAll(
         "[data-asset-grid] [data-asset-card], [data-asset-grid] .asset-card",
       ),
     );
+  }
+
+  function cardsForId(assetId) {
+    const index = reviewCards();
+    if (!index) return assetCards().filter((card) => card.dataset.assetId === assetId);
+    const card = index.byId.get(assetId);
+    return card ? [card] : [];
   }
 
   function imageFor(card) {
@@ -138,23 +174,20 @@
   }
 
   function visibleCards() {
-    return assetCards().filter((card) => imageFor(card) && isVisible(card));
+    const index = reviewCards();
+    if (index?.visible) return index.visible;
+    const visible = assetCards().filter((card) => imageFor(card) && isVisible(card));
+    if (index) index.visible = visible;
+    return visible;
   }
 
   function cardRank(card) {
     const label = card.dataset.assetLabel && card.dataset.assetLabel.trim();
     if (label) return label;
     const rank = card.dataset.rank && card.dataset.rank.trim();
-    if (rank) return `Rank ${rank.replace(/^#/, "#")}`;
-    const rankNode = card.querySelector(".rank, .asset-rank-badge:not(.asset-score-badge)");
+    if (rank) return `Image ${rank.replace(/^#/, "#")}`;
+    const rankNode = card.querySelector(".rank, .asset-rank-badge");
     return rankNode && rankNode.textContent.trim() ? rankNode.textContent.trim() : "Generated image";
-  }
-
-  function cardScore(card) {
-    const score = card.dataset.score && card.dataset.score.trim();
-    if (score) return score;
-    const scoreNode = card.querySelector(".asset-score-badge, .score");
-    return scoreNode && scoreNode.textContent.trim() ? scoreNode.textContent.trim() : "";
   }
 
   function sourceFor(card) {
@@ -184,7 +217,6 @@
       alt: image && image.alt ? image.alt : `${cardRank(card)} generated image`,
       downloadHref: download && download.href ? download.href : "",
       rank: cardRank(card),
-      score: cardScore(card),
       preview: previewFor(card),
       source: sourceFor(card),
     };
@@ -212,8 +244,7 @@
     counter.setAttribute("aria-live", "polite");
     const title = createElement("h2", "asset-viewer-title", "Generated image");
     title.id = "asset-viewer-title";
-    const score = createElement("p", "asset-viewer-score");
-    heading.append(counter, title, score);
+    heading.append(counter, title);
 
     const headerActions = createElement("div", "asset-viewer-header-actions");
     const fitToggle = createElement("button", "asset-viewer-fit-toggle", "View at 100%");
@@ -403,7 +434,6 @@
       next,
       placeholder,
       previous,
-      score,
       select,
       settings,
       shortcuts,
@@ -630,8 +660,7 @@
     const markInspectionSaved = (assetIds) => {
       assetIds.forEach((assetId) => {
         inspectedAssetIds.add(assetId);
-        assetCards()
-          .filter((card) => card.dataset.assetId === assetId)
+        cardsForId(assetId)
           .forEach((card) => {
             card.dataset.inspected = "true";
             delete card.dataset.inspectionState;
@@ -741,8 +770,7 @@
         if (!completionInspectionHandoff) {
           failedInspectionBatch = batch;
           batch.assetIds.forEach((assetId) => {
-            assetCards()
-              .filter((card) => card.dataset.assetId === assetId)
+            cardsForId(assetId)
               .forEach((card) => { card.dataset.inspectionState = "pending"; });
           });
           scheduleInspectionFlush(INSPECTION_RETRY_MS);
@@ -1118,17 +1146,19 @@
       const requestedIndex = available.indexOf(card);
       const index = requestedIndex >= 0 ? requestedIndex : 0;
       activeCard = available[index];
+      if (activeCard.hasAttribute("data-review-deferred")) {
+        document.dispatchEvent(new CustomEvent("gen-automation:review-card-needed", {
+          detail: { card: activeCard },
+        }));
+      }
       const details = cardDetails(activeCard);
 
       if (announcement === IMAGE_LOAD_ERROR) announcement = "";
 
-      const scoreAnnouncement = details.score ? ` · Rank score ${details.score}` : "";
       viewer.counter.textContent = (
-        `Image ${index + 1} of ${available.length} · ${details.rank}${scoreAnnouncement}`
+        `Image ${index + 1} of ${available.length} · ${details.rank}`
       );
       viewer.title.textContent = details.rank;
-      viewer.score.textContent = details.score ? `Rank score ${details.score}` : "";
-      viewer.score.hidden = !details.score;
       viewer.image.alt = details.alt;
       viewer.status.textContent = announcement;
       viewer.status.hidden = !announcement;
@@ -1371,6 +1401,7 @@
       openViewer(card, trigger);
     });
     document.addEventListener("gen-automation:assets-updated", (event) => {
+      invalidateReviewIndex();
       const root = event.detail && event.detail.root;
       const activeAssetId = activeCard?.dataset.assetId || "";
       bindCards(root || document);

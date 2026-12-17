@@ -12,7 +12,6 @@ from gen_automation.domain.compliance_registry import (
     ApprovalRead,
     ApprovalRevoke,
     ModelArtifactApprovalCreate,
-    SubjectApprovalCreate,
     WorkflowApprovalCreate,
 )
 from gen_automation.services.compliance_registry import (
@@ -21,11 +20,9 @@ from gen_automation.services.compliance_registry import (
     ComplianceRegistryInputError,
     ComplianceRegistryNotFoundError,
     approve_model_artifact,
-    approve_subject,
     approve_workflow,
     list_current_approvals,
     revoke_model_artifact,
-    revoke_subject,
     revoke_workflow,
 )
 
@@ -39,7 +36,7 @@ IdempotencyKey = Annotated[
         description="Stable unique key for this logical compliance mutation",
     ),
 ]
-RegistryPath = Literal["subject", "model_artifact", "workflow"]
+RegistryPath = Literal["model_artifact", "workflow"]
 
 
 @router.get("/{registry}", response_model=list[ApprovalRead])
@@ -56,35 +53,6 @@ async def get_current_approvals(
             detail="compliance registry request is invalid",
         ) from error
     return [_read(result) for result in results]
-
-
-@router.post(
-    "/subjects",
-    response_model=ApprovalRead,
-    status_code=status.HTTP_201_CREATED,
-)
-async def post_subject_approval(
-    command: SubjectApprovalCreate,
-    session: Session,
-    principal: ComplianceManager,
-    idempotency_key: IdempotencyKey,
-    response: Response,
-) -> ApprovalRead:
-    try:
-        result = await approve_subject(
-            session,
-            command=command,
-            actor_user_id=principal.user_id,
-            idempotency_key=idempotency_key,
-        )
-    except (
-        ComplianceRegistryInputError,
-        ComplianceRegistryNotFoundError,
-        ComplianceRegistryConflictError,
-    ) as error:
-        raise _http_error(error) from error
-    response.headers["Idempotency-Replayed"] = str(result.replayed).lower()
-    return _read(result)
 
 
 @router.post(
@@ -131,33 +99,6 @@ async def post_workflow_approval(
     try:
         result = await approve_workflow(
             session,
-            command=command,
-            actor_user_id=principal.user_id,
-            idempotency_key=idempotency_key,
-        )
-    except (
-        ComplianceRegistryInputError,
-        ComplianceRegistryNotFoundError,
-        ComplianceRegistryConflictError,
-    ) as error:
-        raise _http_error(error) from error
-    response.headers["Idempotency-Replayed"] = str(result.replayed).lower()
-    return _read(result)
-
-
-@router.post("/subjects/{approval_id}:revoke", response_model=ApprovalRead)
-async def post_subject_revocation(
-    approval_id: UUID,
-    command: ApprovalRevoke,
-    session: Session,
-    principal: ComplianceManager,
-    idempotency_key: IdempotencyKey,
-    response: Response,
-) -> ApprovalRead:
-    try:
-        result = await revoke_subject(
-            session,
-            approval_id=approval_id,
             command=command,
             actor_user_id=principal.user_id,
             idempotency_key=idempotency_key,

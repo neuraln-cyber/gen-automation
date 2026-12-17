@@ -311,8 +311,6 @@ async def test_new_set_service_freezes_the_controlled_duo_contract(tmp_path: Pat
                 command=NewSetSubmission(
                     slug="controlled-duo",
                     title="Controlled duo",
-                    subject_approval_id=options.subjects[0].approval_id,
-                    secondary_subject_approval_id=options.subjects[1].approval_id,
                     composition_mode="duo",
                     duo_contract_version=2,
                     composition_preset_id="low_angle",
@@ -449,8 +447,6 @@ async def test_browser_form_parses_controlled_duo_fields() -> None:
         "idempotency_key": "web-new-set-" + ("a" * 64),
         "slug": "browser-controlled-duo",
         "title": "Browser controlled duo",
-        "subject_id": "00000000-0000-0000-0000-000000000001",
-        "subject_2_id": "00000000-0000-0000-0000-000000000002",
         "composition_mode": "duo",
         "duo_contract_version": "2",
         "composition_preset_id": "overhead",
@@ -526,8 +522,6 @@ async def test_browser_form_parses_controlled_duo_fields() -> None:
 def test_experiment_variant_parser_accepts_legacy_and_controlled_duo_profiles() -> None:
     base: dict[str, object] = {
         "label": "Baseline",
-        "subject_id": "00000000-0000-0000-0000-000000000001",
-        "subject_2_id": "",
         "composition_mode": "single",
         "character_a_prompt": "",
         "character_b_prompt": "",
@@ -568,7 +562,6 @@ def test_experiment_variant_parser_accepts_legacy_and_controlled_duo_profiles() 
     controlled = {
         **base,
         "label": "Controlled",
-        "subject_2_id": "00000000-0000-0000-0000-000000000002",
         "composition_mode": "duo",
         "duo_contract_version": 2,
         "composition_preset_id": "back_to_back",

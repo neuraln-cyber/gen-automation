@@ -99,7 +99,7 @@ def test_asset_viewer_is_safe_progressive_enhancement() -> None:
     assert "embedded generation metadata was not included" in script
     assert "exact raw master remains unchanged" in script
     assert 'activeCard.querySelector("[data-generation-details]")' in script
-    assert "Rank score" in script
+    assert "Rank score" not in script
     assert "ensureTrigger" in script
     assert 'createElement("button", "asset-viewer-open-button", "Full screen")' in script
     assert 'button.type = "button"' in script
@@ -111,7 +111,7 @@ def test_asset_viewer_is_safe_progressive_enhancement() -> None:
     assert "assetCards().find" in script
     assert "card.dataset.assetLabel" in script
     assert 'if (!document.querySelector("[data-asset-grid]")) return;' in script
-    assert "${details.rank}${scoreAnnouncement}" in script
+    assert "${details.rank}" in script
     assert "const scrollTarget = summary || settingsPanel" in script
     assert 'block: "center"' in script
     assert "focus({ preventScroll: true })" in script
@@ -471,8 +471,7 @@ def test_review_ui_treats_the_configured_size_as_a_maximum_goal() -> None:
     ).read_text(encoding="utf-8")
     script = DASHBOARD_SCRIPT.read_text(encoding="utf-8")
 
-    assert "All images start in the final set" in template
-    assert "Keep what works, remove what does not" in template
+    assert "everything starts kept" in template
     assert "Finish set with {{ summary.accepted_count }}" in template
     assert "Optional slots left" in template
     assert "Over goal" in template

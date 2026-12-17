@@ -1,0 +1,38 @@
+          <section class="settings-preset-bar" data-automation-presets aria-labelledby="settings-presets-heading">
+            <div class="settings-preset-copy">
+              <strong id="settings-presets-heading">Set presets</strong>
+              <span>Saved in this browser</span>
+            </div>
+            <label class="settings-preset-select">
+              <span class="visually-hidden">Saved set preset</span>
+              <select data-automation-preset-select aria-label="Saved set preset">
+                <option value="">No saved presets</option>
+              </select>
+            </label>
+            <button class="secondary-button" type="button" data-automation-preset-load disabled>Load</button>
+            <details class="settings-preset-manage">
+              <summary>Manage</summary>
+              <div class="settings-preset-manage-body">
+                <label class="settings-preset-name">
+                  <span class="visually-hidden">New preset name</span>
+                  <input type="text" maxlength="80" placeholder="Preset name" aria-label="Preset name" data-automation-preset-name>
+                </label>
+                <button class="secondary-button" type="button" data-automation-preset-save>Save preset</button>
+                <button class="secondary-button" type="button" data-automation-preset-export>Export</button>
+                <button class="secondary-button" type="button" data-automation-preset-import>Import</button>
+                <input type="file" accept="application/json,.json" data-automation-preset-import-file hidden>
+                <button class="text-button danger" type="button" data-automation-preset-delete disabled>Delete</button>
+              </div>
+            </details>
+            <dialog class="studio-import" data-preset-import-dialog aria-labelledby="import-title">
+    <h2 id="import-title">Choose presets to import</h2>
+    <p>Existing presets stay intact. Matching names will be saved as copies.</p>
+    <label><input type="checkbox" data-import-all> Select all</label>
+    <div data-import-choices></div>
+    <div class="studio-actions">
+      <button class="secondary-button" type="button" data-import-cancel>Cancel</button>
+      <button class="primary-button" type="button" data-import-apply disabled>Import selected</button>
+    </div>
+  </dialog>
+  <output class="settings-preset-status" data-automation-preset-status aria-live="polite" aria-atomic="true"></output>
+          </section>

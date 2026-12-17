@@ -6,15 +6,14 @@
   {% set initial_gpu_billing_elapsed = initial_gpu_billing.elapsed_seconds if initial_gpu_billing else 0 %}
   {% set initial_gpu_billing_instances = initial_gpu_billing.running_instances if initial_gpu_billing else 0 %}
   {% set initial_gpu_billing_fresh_for = initial_gpu_billing.fresh_for_seconds if initial_gpu_billing else 0 %}
-  <a class="back" href="/dashboard">&larr; Automation library</a>
+  <a class="back" href="/dashboard">&larr; My sets</a>
   <section class="page-header" aria-labelledby="page-heading">
     <div class="page-header-row">
       <div class="page-header-copy">
         <p class="page-kicker">Live generation</p>
         <h1 id="page-heading">{{ release.title }}</h1>
         <p class="lede">
-          Follow this run from the GPU queue through quality scoring. This page updates
-          automatically while you keep it open.
+          Saved images appear below as they arrive.
         </p>
       </div>
       <div class="generation-page-actions">
@@ -132,7 +131,7 @@
         class="pipeline-step{% if release.stage.step > 4 %} completed{% elif release.stage.step == 4 %} active{% endif %}"
         data-pipeline-stage="scoring"
         {% if release.stage.step == 4 %}aria-current="step"{% endif %}
-      >{{ 'Scoring' if request.app.state.settings.quality_scoring_enabled else 'Prepare review' }}</li>
+      >Prepare review</li>
       <li
         class="pipeline-step{% if release.stage.step == 5 %} active{% endif %}"
         data-pipeline-stage="review"
@@ -189,20 +188,8 @@
         </dd>
       </div>
       <div>
-        <dt>Active jobs</dt>
+        <dt>In flight (including waiting)</dt>
         <dd data-progress-active-jobs>{{ release.jobs.active }}</dd>
-      </div>
-      <div>
-        <dt>Quality scoring</dt>
-        <dd{% if request.app.state.settings.quality_scoring_enabled %} data-progress-scoring-count{% endif %}>
-          {% if not request.app.state.settings.quality_scoring_enabled %}
-            Suspended
-          {% elif release.scoring %}
-            {{ release.scoring.completed }} / {{ release.scoring.total }}
-          {% else %}
-            Not started
-          {% endif %}
-        </dd>
       </div>
       <div>
         <dt>Final-set target</dt>
@@ -225,7 +212,7 @@
       href="{{ release.next_url or '#' }}"
       data-progress-next
       {% if not release.ready_for_review %}hidden{% endif %}
-    >{{ "Review saved images" if release.stop_requested else "Open ranked images" }}</a>
+    >Review saved images</a>
   </section>
 
   {% if can_manage_generation and release.can_stop %}

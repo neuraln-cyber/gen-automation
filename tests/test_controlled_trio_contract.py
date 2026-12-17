@@ -153,16 +153,12 @@ async def test_new_set_service_freezes_trio_batch_overrides(tmp_path: Path) -> N
         async with database.sessions() as session:
             await seed_release_approvals(session, payload)
             options = await list_new_set_options(session)
-            subjects = {subject.name: subject.approval_id for subject in options.subjects}
             workflow = next(item for item in options.workflows if item.supports_controlled_trio_v1)
             result = await create_and_approve_new_set(
                 session,
                 command=NewSetSubmission(
                     slug="controlled-trio",
                     title="Controlled trio",
-                    subject_approval_id=subjects["Approved Adult Character"],
-                    secondary_subject_approval_id=subjects["Second Approved Adult Character"],
-                    tertiary_subject_approval_id=subjects["Third Approved Adult Character"],
                     composition_mode="trio",
                     duo_contract_version=3,
                     composition_preset_id="trio_triangle",
@@ -256,16 +252,12 @@ async def test_trio_legacy_plan_preserves_all_images_when_automatically_chunked(
         async with database.sessions() as session:
             await seed_release_approvals(session, payload)
             options = await list_new_set_options(session)
-            subjects = {subject.name: subject.approval_id for subject in options.subjects}
             workflow = next(item for item in options.workflows if item.supports_controlled_trio_v1)
             result = await create_and_approve_new_set(
                 session,
                 command=NewSetSubmission(
                     slug="controlled-trio-legacy-plan",
                     title="Controlled trio legacy plan",
-                    subject_approval_id=subjects["Approved Adult Character"],
-                    secondary_subject_approval_id=subjects["Second Approved Adult Character"],
-                    tertiary_subject_approval_id=subjects["Third Approved Adult Character"],
                     composition_mode="trio",
                     duo_contract_version=3,
                     composition_preset_id="trio_flexible",
@@ -305,7 +297,8 @@ async def test_trio_legacy_plan_preserves_all_images_when_automatically_chunked(
                 ).all()
             )
         assert version is not None
-        assert version.specification["schema_version"] == 1
+        assert version.specification["schema_version"] == 3
+        assert "subjects" not in version.specification
         assert version.specification["planned_job_count"] == 2
         assert version.specification["generation"]["outputs_per_job"] == 25
         assert "generation_batches" not in version.specification
@@ -348,9 +341,6 @@ async def test_browser_form_parses_controlled_trio_fields() -> None:
         "idempotency_key": "web-new-set-" + ("a" * 64),
         "slug": "browser-controlled-trio",
         "title": "Browser controlled trio",
-        "subject_id": "00000000-0000-0000-0000-000000000001",
-        "subject_2_id": "00000000-0000-0000-0000-000000000002",
-        "subject_3_id": "00000000-0000-0000-0000-000000000003",
         "composition_mode": "trio",
         "duo_contract_version": "3",
         "composition_preset_id": "trio_depth",
@@ -423,7 +413,7 @@ async def test_browser_form_parses_controlled_trio_fields() -> None:
     parsed = await read_new_set_form(_form_request(values))
     assert parsed.command.composition_mode == "trio"
     assert parsed.command.duo_contract_version == 3
-    assert parsed.command.tertiary_subject_approval_id is not None
+    assert "subject_approval_id" not in parsed.command.model_dump()
     assert parsed.command.composition_preset_id == TrioCompositionPreset.DEPTH
     assert parsed.command.character_c_prompt == "adult woman, silver curls"
     assert parsed.command.character_c_pose_prompt == "kneeling, looking toward B"
