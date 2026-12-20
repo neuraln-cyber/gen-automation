@@ -337,7 +337,7 @@ def build_comfy_command(
         "--whitelist-custom-nodes",
         "ComfyUI-Impact-Pack",
         "ComfyUI-Impact-Subpack",
-        "--disable-api-nodes",
+        "--offline",
         "--disable-metadata",
         "--models-directory",
         settings.checkpoint_root.parent.as_posix(),

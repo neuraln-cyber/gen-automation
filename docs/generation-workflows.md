@@ -187,6 +187,9 @@ LoRAs are not spatially isolated by this profile.
 
 The worker image pins:
 
+- ComfyUI v0.49.0 (commit `81ede5430d11d1b4020e8bf0d84fbf990896696e`),
+  with its matching Kitchen and Aimdo versions; CI checks the model-free
+  image workflow node registry over loopback in offline mode;
 - Impact Pack commit `429d0159ad429e64d2b3916e6e7be9c22d025c3c`;
 - Impact Subpack commit `50c7b71a6a224734cc9b21963c6d1926816a97f1`;
 - every Python dependency and wheel hash in `requirements-comfy.lock`; and
@@ -324,7 +327,7 @@ hidden or unavailable until its exact template and `controlled_trio_v1`
 capability are approved; bundling the candidate file alone never enables it.
 
 Upstream contracts:
-[ComfyUI custom-node whitelist](https://github.com/Comfy-Org/ComfyUI/blob/700821e1364eaab0e8f21c538a2131719fec57bf/comfy/cli_args.py),
+[ComfyUI custom-node whitelist](https://github.com/Comfy-Org/ComfyUI/blob/81ede5430d11d1b4020e8bf0d84fbf990896696e/comfy/cli_args.py),
 [Impact Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack/tree/429d0159ad429e64d2b3916e6e7be9c22d025c3c),
 and
 [Impact Subpack](https://github.com/ltdrdata/ComfyUI-Impact-Subpack/tree/50c7b71a6a224734cc9b21963c6d1926816a97f1).

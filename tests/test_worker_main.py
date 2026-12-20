@@ -484,7 +484,7 @@ def test_build_comfy_command_is_loopback_offline_and_narrowly_whitelisted() -> N
         "ComfyUI-Impact-Pack",
         "ComfyUI-Impact-Subpack",
     )
-    assert "--disable-api-nodes" in command
+    assert "--offline" in command
     assert "--disable-metadata" in command
     assert "--enable-manager" not in command
 
