@@ -26,6 +26,7 @@ from pydantic import TypeAdapter, ValidationError
 from gen_automation.domain.deliverability import require_comfy_workflow_deliverability
 from gen_automation.gpu_worker.diagnostics import log_generation_failure
 from gen_automation.gpu_worker.models import (
+    BinaryComfyOutput,
     ComfyOutput,
     GenerateEnvelope,
     GenerateFailureResponse,
@@ -310,11 +311,17 @@ def _decode_and_verify_outputs(
     max_total_output_bytes: int,
     max_image_dimension: int,
     max_image_pixels: int,
-) -> list[tuple[ComfyOutput, bytes, bool]]:
-    try:
-        outputs = _OUTPUTS_ADAPTER.validate_python(raw_outputs, strict=True)
-    except ValidationError:
-        raise WorkerOutputError("generation output invalid") from None
+) -> list[tuple[ComfyOutput | BinaryComfyOutput, bytes, bool]]:
+    outputs: list[BinaryComfyOutput] | list[ComfyOutput]
+    if isinstance(raw_outputs, list) and all(
+        isinstance(output, BinaryComfyOutput) for output in raw_outputs
+    ):
+        outputs = raw_outputs
+    else:
+        try:
+            outputs = _OUTPUTS_ADAPTER.validate_python(raw_outputs, strict=True)
+        except ValidationError:
+            raise WorkerOutputError("generation output invalid") from None
 
     if len(outputs) != expected_count:
         raise WorkerOutputError("generation output invalid")
@@ -322,16 +329,19 @@ def _decode_and_verify_outputs(
     if len(indices) != len(set(indices)) or set(indices) != set(range(expected_count)):
         raise WorkerOutputError("generation output invalid")
 
-    decoded: list[tuple[ComfyOutput, bytes, bool]] = []
+    decoded: list[tuple[ComfyOutput | BinaryComfyOutput, bytes, bool]] = []
     total_bytes = 0
     for output in outputs:
-        maximum_encoded = ((max_output_bytes + 2) // 3) * 4
-        if len(output.data_base64) > maximum_encoded:
-            raise WorkerOutputError("generation output invalid")
-        try:
-            content = base64.b64decode(output.data_base64, validate=True)
-        except (binascii.Error, ValueError):
-            raise WorkerOutputError("generation output invalid") from None
+        if isinstance(output, BinaryComfyOutput):
+            content = output.content
+        else:
+            maximum_encoded = ((max_output_bytes + 2) // 3) * 4
+            if len(output.data_base64) > maximum_encoded:
+                raise WorkerOutputError("generation output invalid")
+            try:
+                content = base64.b64decode(output.data_base64, validate=True)
+            except (binascii.Error, ValueError):
+                raise WorkerOutputError("generation output invalid") from None
         if not content or len(content) > max_output_bytes:
             raise WorkerOutputError("generation output invalid")
         total_bytes += len(content)
@@ -351,8 +361,11 @@ def _decode_and_verify_outputs(
                 ):
                     raise WorkerOutputError("generation output invalid")
                 image.load()
-                with image.convert("RGB") as rgb_image:
-                    exact_zero = rgb_image.getbbox() is None
+                if image.mode == "RGB":
+                    exact_zero = image.getbbox() is None
+                else:
+                    with image.convert("RGB") as rgb_image:
+                        exact_zero = rgb_image.getbbox() is None
         except WorkerOutputError:
             raise
         except (

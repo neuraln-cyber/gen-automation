@@ -214,6 +214,10 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
     assert "Starts with the shared negative prompt" in batch_template
     assert "data-batch-sequence-input" in page.text
     assert "data-batch-sequence-apply" in page.text
+    assert "data-batch-sequence-append" in page.text
+    assert "data-undo-remove-batch" in page.text
+    assert "data-apply-batches" in page.text
+    assert "data-undo-batches" in page.text
     assert "12 daylight" in page.text
     assert "12 sunset" in page.text
     assert 'id="lora-selection-template"' in page.text
@@ -365,6 +369,8 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
     assert "data-generation-progress" in status_page.text
     assert f'data-submitted-draft-id="{form["submission_id"]}"' in status_page.text
     assert "data-progress-bar" in status_page.text
+    assert "data-generation-activity" in status_page.text
+    assert "data-activity-notice" in status_page.text
     assert "data-live-generated-assets" in status_page.text
     assert f'data-live-assets-url="/dashboard/releases/{releases[0].id}/generated-assets"' in (
         status_page.text

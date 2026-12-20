@@ -60,6 +60,25 @@ Together these checks prevent a release from referring to a display name, stale
 file, or model that is absent from the running worker. The signed GPU worker repeats the graph
 geometry check immediately before the exact graph reaches ComfyUI.
 
+## Worker handoff and timing
+
+The image worker verifies existing model files off the HTTP event loop, one
+file at a time. This keeps health checks responsive during warm starts without
+claiming readiness before the same hash and format checks finish.
+
+The built-in Comfy executor passes the original image bytes directly to the
+validator. External executors can still return the legacy base64 representation.
+Both paths require matching indices, byte and pixel bounds, a decodable single
+frame and the existing exact-zero check before an ordered upload. This does not
+re-encode images, change the signed graph or change the number of GPU jobs.
+
+For stable batches the worker checks its local Comfy history every 100 ms near
+the expected finish time. This only happens at the default polling interval
+after three completions of at least two seconds within a one-second spread.
+Outside the 800 ms window on either side of the median, or on a transient
+failure, the normal interval applies. The execution deadline, retry budget,
+provider polling and upload protocol are unchanged.
+
 ## Registering the template
 
 Upload the exact workflow bytes to the private workflow object key, calculate

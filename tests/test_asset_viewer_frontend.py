@@ -399,8 +399,11 @@ def test_live_generation_surfaces_latest_without_reordering_the_canonical_grid()
     add_assets = live_assets.split("const addAssets =", 1)[1].split("const schedule =", 1)[0]
     assert "const renderLatestAsset" in live_assets
     assert "let latestAssetId" in live_assets
-    assert "latestAdded = asset" in add_assets
-    assert add_assets.index("reorderCards();") < add_assets.index("renderLatestAsset(latestAdded);")
+    assert (
+        add_assets.index("latestAdded = incoming[incoming.length - 1]")
+        < add_assets.index("reorderCards(incoming);")
+        < add_assets.index("renderLatestAsset(latestAdded);")
+    )
     assert "grid.insertBefore(asset.card" in live_assets
     assert "grid.prepend" not in live_assets
     assert "assets.get(latestAssetId)?.card" in live_assets

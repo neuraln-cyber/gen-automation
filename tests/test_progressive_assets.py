@@ -257,6 +257,21 @@ async def _make_late_first_queue_asset_available(
         await session.commit()
 
 
+def test_progress_distinguishes_previous_saves_from_active_rendering(client: TestClient) -> None:
+    store = MemoryObjectStore(bucket="progressive-private")
+    client.app.state.object_store = store
+    assert client.portal is not None
+    client.portal.call(_seed_progressive_release, client, store)
+    response = client.get(f"/dashboard/releases/{RELEASE_ID}/progress")
+    assert response.status_code == 200
+    snapshot = response.json()
+    assert snapshot["images"]["generated"] == 3
+    assert snapshot["stage"]["key"] == "queued"
+    assert snapshot["activity"]["running"] == 0
+    assert snapshot["activity"]["last_save_seconds"] >= 0
+    assert snapshot["activity"]["remaining_seconds"] is None
+
+
 def test_generated_asset_feed_pages_without_duplicates_and_preserves_queue_order(
     client: TestClient,
 ) -> None:

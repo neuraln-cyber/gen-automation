@@ -1,5 +1,6 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 from gen_automation.db.models import Asset, GenerationJob
@@ -14,7 +15,16 @@ class GenerationPosition:
     batch_image_number: int
 
 
-def generation_position(job: GenerationJob, asset: Asset) -> GenerationPosition:
+@dataclass(frozen=True, slots=True)
+class QueueJob:
+    """Only ordering metadata is needed by the incremental preview feed."""
+
+    id: UUID
+    expected_output_count: int
+    parameters: dict[str, Any]
+
+
+def generation_position(job: GenerationJob | QueueJob, asset: Asset) -> GenerationPosition:
     parameters = job.parameters if isinstance(job.parameters, dict) else {}
     ordinal = generation_ordinal(job)
     batch_index = ordinal
@@ -39,12 +49,12 @@ def generation_position(job: GenerationJob, asset: Asset) -> GenerationPosition:
     )
 
 
-def generation_ordinal(job: GenerationJob) -> int:
+def generation_ordinal(job: GenerationJob | QueueJob) -> int:
     parameters = job.parameters if isinstance(job.parameters, dict) else {}
     return _nonnegative_int(parameters.get("ordinal"), default=0)
 
 
-def generation_queue_offsets(jobs: Iterable[GenerationJob]) -> dict[UUID, int]:
+def generation_queue_offsets(jobs: Iterable[GenerationJob | QueueJob]) -> dict[UUID, int]:
     """Map each frozen job to its zero-based output offset in the release queue."""
 
     ordered_jobs = sorted(jobs, key=lambda job: (generation_ordinal(job), job.id))

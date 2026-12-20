@@ -8,8 +8,9 @@ import math
 import re
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Collection, Mapping
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import SplitResult, urlsplit
 
 import httpx2
@@ -23,6 +24,7 @@ from gen_automation.gpu_worker.models import (
     MAX_HARD_TOTAL_OUTPUT_BYTES,
     NODE_CLASS_PATTERN,
     OUTPUT_NODE_CLASSES,
+    BinaryComfyOutput,
     JsonObject,
     validate_approved_workflow,
 )
@@ -101,6 +103,7 @@ class ComfyExecutor:
         max_total_output_bytes: int = DEFAULT_MAX_TOTAL_OUTPUT_BYTES,
         approved_node_classes: Collection[str] | None = None,
         interrupt_on_timeout: bool = True,
+        binary_outputs: bool = False,
         transport: httpx2.BaseTransport | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
@@ -148,9 +151,11 @@ class ComfyExecutor:
 
         self._approved_node_classes = _normalize_approved_node_classes(approved_node_classes)
         self._interrupt_on_timeout = interrupt_on_timeout
+        self._binary_outputs = binary_outputs
         self._monotonic = monotonic
         self._sleep = sleep
         self._execution_lock = threading.Lock()
+        self._durations: deque[float] = deque(maxlen=3)
         self._closed = False
         self._client = httpx2.Client(
             base_url=normalized_base_url,
@@ -235,11 +240,14 @@ class ComfyExecutor:
         try:
             workflow_body, selected_nodes = self._prepare_workflow(workflow)
             prompt_id = self._submit_workflow(workflow_body)
-            deadline = self._monotonic() + self._execution_timeout_seconds
-            history_entry = self._wait_for_history(prompt_id, deadline)
+            started = self._monotonic()
+            history_entry = self._wait_for_history(prompt_id, started)
             history_completed = True
+            elapsed = self._monotonic() - started
             metadata = self._extract_output_metadata(history_entry, selected_nodes)
-            return self._download_outputs(metadata)
+            outputs = self._download_outputs(metadata)
+            self._durations.append(elapsed)
+            return outputs
         except (ComfyExecutionTimeoutError, ComfyUnavailableError, ComfyProtocolError):
             # A failed history read does not prove the submitted graph stopped.
             # Clean up while still owning the execution lane, but never interrupt
@@ -307,7 +315,19 @@ class ComfyExecutor:
             raise ComfyProtocolError("invalid Comfy response")
         return prompt_id
 
-    def _wait_for_history(self, prompt_id: str, deadline: float) -> dict[str, object]:
+    def _wait_for_history(self, prompt_id: str, started: float) -> dict[str, object]:
+        deadline = started + self._execution_timeout_seconds
+        # Repeated single-image graphs tend to finish close together. Only poll
+        # faster near a stable finish time, and only on the local Comfy socket.
+        # No provider traffic, earlier timeout, parallel prompt or resubmission.
+        predicted = None
+        if (
+            len(self._durations) == 3
+            and self._poll_interval_seconds == DEFAULT_POLL_INTERVAL_SECONDS
+        ):
+            fastest, typical, slowest = sorted(self._durations)
+            if fastest >= 2 and slowest - fastest <= 1:
+                predicted = started + typical
         consecutive_failures = 0
         while True:
             remaining = deadline - self._monotonic()
@@ -337,11 +357,15 @@ class ComfyExecutor:
                 if terminal:
                     return raw_entry
 
-            remaining = deadline - self._monotonic()
+            now = self._monotonic()
+            remaining = deadline - now
             if remaining <= 0:
                 raise ComfyExecutionTimeoutError("Comfy execution timed out")
+            delay = self._poll_interval_seconds
+            if predicted is not None and not consecutive_failures and abs(now - predicted) <= 0.8:
+                delay = 0.1
             try:
-                self._sleep(min(self._poll_interval_seconds, remaining))
+                self._sleep(min(delay, remaining))
             except Exception:
                 raise ComfyUnavailableError("Comfy is unavailable") from None
 
@@ -398,8 +422,8 @@ class ComfyExecutor:
     def _download_outputs(
         self,
         metadata: list[tuple[str, str, str]],
-    ) -> list[dict[str, object]]:
-        outputs: list[dict[str, object]] = []
+    ) -> list[BinaryComfyOutput] | list[dict[str, str | int]]:
+        outputs: list[BinaryComfyOutput] = []
         total_bytes = 0
         for output_index, (filename, subfolder, output_type) in enumerate(metadata):
             remaining_total = self._max_total_output_bytes - total_bytes
@@ -424,13 +448,18 @@ class ComfyExecutor:
             media_type = _identify_image_media_type(content)
             total_bytes += len(content)
             outputs.append(
-                {
-                    "output_index": output_index,
-                    "media_type": media_type,
-                    "data_base64": base64.b64encode(content).decode("ascii"),
-                }
+                BinaryComfyOutput(output_index=output_index, media_type=media_type, content=content)
             )
-        return outputs
+        if self._binary_outputs:
+            return outputs
+        return [
+            {
+                "output_index": output.output_index,
+                "media_type": output.media_type,
+                "data_base64": base64.b64encode(output.content).decode("ascii"),
+            }
+            for output in outputs
+        ]
 
     def _best_effort_interrupt(self) -> None:
         try:
@@ -699,7 +728,8 @@ def _utf8_length_within(value: str, limit: int) -> bool:
         return False
 
 
-def _identify_image_media_type(content: bytes) -> str:
+def _identify_image_media_type(content: bytes) -> Literal["image/png", "image/jpeg", "image/webp"]:
+    media_type: Literal["image/png", "image/jpeg", "image/webp"]
     if content.startswith(b"\x89PNG\r\n\x1a\n"):
         expected_format = "PNG"
         media_type = "image/png"

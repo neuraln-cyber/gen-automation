@@ -1052,6 +1052,9 @@
   </div>
   {% if summary.state.value == "open" %}
       <nav class="review-filter-bar" aria-label="Filter images" data-review-tools hidden>
+      <select aria-label="Review batch" data-review-batch hidden>
+        <option value="">All batches</option>
+      </select>
       <span>Show</span>
       <button class="filter-chip active" type="button" data-review-filter="all" aria-pressed="true">All <span>{{ summary.ranked_asset_count }}</span></button>
       {% if summary.undecided_count %}<button class="filter-chip" type="button" data-review-filter="undecided" aria-pressed="false">Needs decision <span>{{ summary.undecided_count }}</span></button>{% endif %}
@@ -1126,8 +1129,8 @@
           data-decision-key="{{ item.idempotency_key or '' }}"
           data-x-key="{{ item.x_selection_idempotency_key or '' }}"
           data-master-download="{{ item.master.download_url }}"
-          data-batch-name="{{ item.master.batch_name }}"
         {% endif %}
+        data-batch-name="{{ item.master.batch_name }}"
         {% if defer_body %}data-review-deferred{% endif %}
         data-asset-id="{{ item.master.asset_id }}"
         data-rank="{{ item.master.rank }}"
