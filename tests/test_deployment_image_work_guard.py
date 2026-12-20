@@ -155,6 +155,38 @@ def test_only_exact_unreleased_maintenance_pause_exempts_preserved_queue(
     engine.dispose()
 
 
+OTHER_WORK = {
+    "i2v_jobs": ("running", "video"),
+    "i2v_attempts": ("created", "video"),
+    "derivative_jobs": ("claimed", "preparing"),
+    "finished_set_archives": ("processing", "preparing"),
+    "mega_deliveries": ("claimed", "exporting"),
+    "mega_set_deliveries": ("claimed", "exporting"),
+    "publication_attempts": ("processing", "transfers"),
+    "lora_import_jobs": ("claimed", "transfers"),
+}
+
+
+@pytest.mark.parametrize("table", OTHER_WORK)
+def test_guard_detects_active_controller_consumers(table: str) -> None:
+    snapshot = _guard()["other_work_snapshot"]
+    engine = sa.create_engine("sqlite://")
+    metadata = sa.MetaData()
+    for name in OTHER_WORK:
+        sa.Table(name, metadata, sa.Column("state", sa.String))
+    with engine.begin() as connection:
+        metadata.create_all(connection)
+        assert not any(snapshot(connection).values())
+        state, reason = OTHER_WORK[table]
+        target = metadata.tables[table]
+        connection.execute(target.insert(), {"state": state})
+        assert [key for key, active in snapshot(connection).items() if active] == [reason]
+        assert connection.scalar(sa.select(target.c.state)) == state
+        connection.execute(target.update().values(state="failed"))
+        assert not any(snapshot(connection).values())
+    engine.dispose()
+
+
 def test_deployment_guard_fails_closed_without_disclosing_connection_errors(
     monkeypatch, capsys
 ) -> None:
@@ -176,6 +208,7 @@ def test_deployment_guard_is_read_only_bounded_and_runs_before_stop_or_replaceme
     script = UPDATER.read_text(encoding="utf-8")
     workflow = WORKFLOW.read_text(encoding="utf-8")
     assert "SET TRANSACTION READ ONLY" in script
+    assert "snapshot.update(other_work_snapshot(connection))" in script
     assert "SET LOCAL statement_timeout = '10s'" in script
     assert "SET LOCAL lock_timeout = '2s'" in script
     assert 'connect_args={"connect_timeout": 5}' in script
