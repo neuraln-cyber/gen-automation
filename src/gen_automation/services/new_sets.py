@@ -565,6 +565,78 @@ class _ProviderPreparationSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class GenerationActivity:
+    last_save_seconds: int | None
+    running: int
+    submitted: int
+    seconds_per_image: float | None
+    remaining_seconds: int | None
+    notice: str | None
+
+
+def _generation_activity(
+    *,
+    now: datetime,
+    last_save: datetime | None,
+    first_recent: datetime | None,
+    recent_count: int,
+    attempts: dict[GenerationAttemptState, int],
+    submitted_since: datetime | None,
+    remaining: int,
+    stage: GenerationProgressStage,
+) -> GenerationActivity | None:
+    if (
+        stage
+        not in {
+            GenerationProgressStage.GENERATING,
+            GenerationProgressStage.GPU_STARTING,
+            GenerationProgressStage.QUEUED,
+        }
+        or remaining <= 0
+    ):
+        return None
+    running = attempts.get(GenerationAttemptState.RUNNING, 0)
+    submitted = attempts.get(GenerationAttemptState.SUBMITTED, 0)
+    if not (last_save or running or submitted):
+        return None
+    # Both available_at and submit_started_at are recorded by our application.
+    # Do not measure duration against the provider's timestamps or the browser clock.
+    age = max(0, int((now - _stored_as_utc(last_save)).total_seconds())) if last_save else None
+    notice = None
+    pace = None
+    eta = None
+    if running and stage == GenerationProgressStage.GENERATING:
+        if age is not None and age >= 600:
+            notice = "A job is marked running, but no new images have been saved for 10+ minutes."
+        elif (
+            age is None
+            and submitted_since
+            and now - _stored_as_utc(submitted_since) >= timedelta(minutes=10)
+        ):
+            notice = (
+                "A job is marked running. Still waiting for the first save "
+                "10+ minutes after submission began."
+            )
+        elif last_save and first_recent and recent_count >= 4 and age is not None:
+            # A burst of collected files is not a reliable sample of GPU throughput.
+            span = (_stored_as_utc(last_save) - _stored_as_utc(first_recent)).total_seconds()
+            interval = span / (recent_count - 1)
+            if span >= 30 and interval >= 1 and age <= max(30, 2 * interval):
+                pace = round(interval, 1)
+                eta = round(interval * remaining)
+    elif (
+        submitted
+        and not running
+        and submitted_since
+        and now - _stored_as_utc(submitted_since) >= timedelta(minutes=10)
+        and (age is None or age >= 600)
+        and stage == GenerationProgressStage.GPU_STARTING
+    ):
+        notice = "Waiting 10+ minutes for pickup. No job in this set is reported running."
+    return GenerationActivity(age, running, submitted, pace, eta, notice)
+
+
+@dataclass(frozen=True, slots=True)
 class NewSetStatus:
     release_id: UUID
     project_slug: str
@@ -590,6 +662,7 @@ class NewSetStatus:
     stop_settled: bool = False
     can_stop: bool = False
     planned_outputs: int = 0
+    activity: GenerationActivity | None = None
 
 
 async def list_new_set_options(
@@ -981,7 +1054,13 @@ async def load_new_set_status(
 ) -> NewSetStatus:
     row = (
         await session.execute(
-            select(Release, Project, ReleaseVersion)
+            select(
+                Release,
+                Project.slug,
+                ReleaseVersion.id,
+                ReleaseVersion.specification_sha256,
+                ReleaseVersion.specification["schema_version"],
+            )
             .join(Project, Project.id == Release.project_id)
             .join(
                 ReleaseVersion,
@@ -993,7 +1072,7 @@ async def load_new_set_status(
     ).one_or_none()
     if row is None:
         raise NewSetNotFoundError("release was not found")
-    release, project, version = row
+    release, project_slug, version_id, spec_digest, schema_version = row
     state_rows = (
         await session.execute(
             select(
@@ -1001,7 +1080,7 @@ async def load_new_set_status(
                 func.count(GenerationJob.id),
                 func.sum(GenerationJob.expected_output_count),
             )
-            .where(GenerationJob.release_version_id == version.id)
+            .where(GenerationJob.release_version_id == version_id)
             .group_by(GenerationJob.state)
             .order_by(GenerationJob.state)
         )
@@ -1038,19 +1117,25 @@ async def load_new_set_status(
         if stop_requested
         else planned_outputs
     )
-    generated_outputs = int(
-        await session.scalar(
-            select(func.count(Asset.id))
+    status_now = datetime.now(UTC)
+    recent = Asset.available_at.between(status_now - timedelta(minutes=5), status_now)
+    generated_outputs, last_save, first_recent, recent_count = (
+        await session.execute(
+            select(
+                func.count(Asset.id),
+                func.max(Asset.available_at),
+                func.min(Asset.available_at).filter(recent),
+                func.count(Asset.id).filter(recent),
+            )
             .join(GenerationJob, GenerationJob.id == Asset.generation_job_id)
             .where(
-                GenerationJob.release_version_id == version.id,
+                GenerationJob.release_version_id == version_id,
                 Asset.release_id == release.id,
                 Asset.kind == AssetKind.RAW_MASTER,
                 Asset.state == AssetState.AVAILABLE,
             )
         )
-        or 0
-    )
+    ).one()
     if stop_requested:
         # A failed provider job can still have uploaded valid masters before its
         # terminal error. Those retained images are part of the partial set, so
@@ -1061,10 +1146,11 @@ async def load_new_set_status(
             select(
                 GenerationAttempt.state,
                 func.count(GenerationAttempt.id),
+                func.min(GenerationAttempt.submit_started_at),
             )
             .join(GenerationJob, GenerationJob.id == GenerationAttempt.job_id)
             .where(
-                GenerationJob.release_version_id == version.id,
+                GenerationJob.release_version_id == version_id,
                 GenerationAttempt.state.in_(
                     (
                         GenerationAttemptState.CREATED,
@@ -1079,11 +1165,20 @@ async def load_new_set_status(
             .group_by(GenerationAttempt.state)
         )
     ).all()
-    attempt_counts = {state: int(count) for state, count in active_attempt_rows}
+    attempt_counts = {state: int(count) for state, count, _ in active_attempt_rows}
+    activity_state = (
+        GenerationAttemptState.RUNNING
+        if attempt_counts.get(GenerationAttemptState.RUNNING)
+        else GenerationAttemptState.SUBMITTED
+    )
+    submitted_since = next(
+        (started for state, _, started in active_attempt_rows if state == activity_state),
+        None,
+    )
 
     scoring_run = await session.scalar(
         select(ScoringRun)
-        .where(ScoringRun.release_version_id == version.id)
+        .where(ScoringRun.release_version_id == version_id)
         .order_by(ScoringRun.created_at.desc(), ScoringRun.id.desc())
         .limit(1)
     )
@@ -1175,10 +1270,8 @@ async def load_new_set_status(
         ready_for_review=ready_for_review,
         failed_jobs=failed_jobs,
         stop_requested=stop_requested,
-        quality_scoring_enabled=quality_scoring_enabled
-        and version.specification.get("schema_version") != 3,
+        quality_scoring_enabled=quality_scoring_enabled and schema_version != 3,
     )
-    status_now = datetime.now(UTC)
     if stage.key in {GenerationProgressStage.QUEUED, GenerationProgressStage.GPU_STARTING}:
         current_deployment = await session.scalar(
             select(SaladDeployment)
@@ -1217,13 +1310,13 @@ async def load_new_set_status(
     )
     return NewSetStatus(
         release_id=release.id,
-        project_slug=project.slug,
+        project_slug=project_slug,
         release_slug=release.slug,
         title=release.title,
         phase=release.phase,
         health=release.health,
         desired_accepted_count=release.desired_accepted_count,
-        specification_sha256=version.specification_sha256,
+        specification_sha256=spec_digest,
         total_jobs=total_jobs,
         expected_outputs=expected_outputs,
         jobs_by_state=tuple(
@@ -1253,6 +1346,18 @@ async def load_new_set_status(
         stop_settled=stop_settled,
         can_stop=can_stop,
         planned_outputs=planned_outputs,
+        activity=_generation_activity(
+            now=status_now,
+            last_save=last_save,
+            first_recent=first_recent,
+            recent_count=recent_count,
+            attempts=attempt_counts,
+            submitted_since=submitted_since,
+            remaining=expected_outputs - generated_outputs,
+            stage=stage.key,
+        )
+        if not stop_requested
+        else None,
     )
 
 
@@ -1310,6 +1415,15 @@ def new_set_progress_payload(
         "next_url": progress.next_url,
         "poll_after_ms": progress.poll_after_ms,
     }
+    if progress.activity is not None:
+        payload["activity"] = {
+            "last_save_seconds": progress.activity.last_save_seconds,
+            "running": progress.activity.running,
+            "submitted": progress.activity.submitted,
+            "seconds_per_image": progress.activity.seconds_per_image,
+            "remaining_seconds": progress.activity.remaining_seconds,
+            "notice": progress.activity.notice,
+        }
     if include_gpu_billing:
         payload["gpu_billing"] = gpu_billing_payload(progress.gpu_billing)
     return payload
@@ -1495,16 +1609,7 @@ def _generation_progress_stage(
             ),
             None,
         )
-    generating_states = (
-        GenerationState.COLLECTING,
-        GenerationState.VERIFYING,
-        GenerationState.SUCCEEDED,
-    )
-    if (
-        attempt_counts.get(GenerationAttemptState.RUNNING, 0)
-        or generated_outputs
-        or any(state_counts.get(state, 0) for state in generating_states)
-    ):
+    if attempt_counts.get(GenerationAttemptState.RUNNING, 0):
         return (
             _stage(
                 GenerationProgressStage.GENERATING,
@@ -1513,6 +1618,21 @@ def _generation_progress_stage(
                 detail=(
                     f"{generated_outputs} of {expected_outputs} verified raw masters are ready."
                 ),
+            ),
+            None,
+        )
+
+    if (
+        state_counts.get(GenerationState.COLLECTING, 0)
+        or state_counts.get(GenerationState.VERIFYING, 0)
+        or (not unfinished_jobs and generated_outputs)
+    ):
+        return (
+            _stage(
+                GenerationProgressStage.GENERATING,
+                step=3,
+                label="Verifying images",
+                detail=f"{generated_outputs} of {expected_outputs} images saved. Checking results.",
             ),
             None,
         )

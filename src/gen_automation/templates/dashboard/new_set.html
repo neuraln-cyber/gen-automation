@@ -727,6 +727,22 @@
             </div>
           </div>
 
+          <div class="studio-bulk-plan" data-batch-bulk hidden>
+            <label>Images per batch
+              <input type="text" inputmode="numeric" placeholder="Keep counts" data-bulk-count>
+            </label>
+            <label>Orientation
+              <select data-bulk-orientation>
+                <option value="">Keep orientations</option>
+                <option value="inherit">Use set dimensions</option>
+                <option value="portrait">Portrait</option>
+                <option value="landscape">Landscape</option>
+              </select>
+            </label>
+            <button type="button" class="secondary-button" data-apply-batches>Apply to all</button>
+            <button type="button" class="text-button" data-undo-batches hidden>Undo</button>
+            <output data-bulk-feedback aria-live="polite"></output>
+          </div>
           <details class="compact-disclosure batch-sequence-builder" data-batch-sequence-builder>
             <summary>Quick add a wildcard sequence</summary>
             <div class="disclosure-body">
@@ -740,8 +756,11 @@
                 ></textarea>
               </label>
               <div class="batch-sequence-actions">
-                <button class="secondary-button" type="button" data-batch-sequence-apply>
-                  Build sequence
+                <button class="secondary-button" type="button" data-batch-sequence-append>
+                  Append to batches
+                </button>
+                <button class="text-button" type="button" data-batch-sequence-apply>
+                  Replace batches
                 </button>
                 <output data-batch-sequence-status aria-live="polite"></output>
               </div>
@@ -757,6 +776,7 @@
 
           <div class="batch-queue-footer">
             <button class="secondary-button" type="button" data-add-batch>+ Add another batch</button>
+            <button type="button" class="text-button" data-undo-remove-batch hidden>Undo delete</button>
           </div>
         </fieldset>
 

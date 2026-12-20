@@ -8,6 +8,7 @@ import httpx2
 import pytest
 from PIL import Image
 
+from gen_automation.gpu_worker.app import WorkerOutputError, _decode_and_verify_outputs
 from gen_automation.gpu_worker.comfy import (
     ComfyConfigurationError,
     ComfyExecutionError,
@@ -17,6 +18,7 @@ from gen_automation.gpu_worker.comfy import (
     ComfyProtocolError,
     ComfyUnavailableError,
 )
+from gen_automation.gpu_worker.models import BinaryComfyOutput
 
 PROMPT_ID = "57ecf4dd-a951-4e3b-a0e5-47ac72a783bf"
 
@@ -35,6 +37,42 @@ def _workflow() -> dict[str, object]:
             "inputs": {"seed": 42, "latent_image": ["3", 0]},
         },
     }
+
+
+def test_in_process_handoff_keeps_original_bytes_and_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handler, _ = _success_handler()
+
+    def unexpected(_: bytes) -> bytes:
+        raise AssertionError("Local image handoff must not encode to text")
+
+    monkeypatch.setattr(base64, "b64encode", unexpected)
+    with ComfyExecutor(transport=httpx2.MockTransport(handler), binary_outputs=True) as executor:
+        raw = executor.execute(_workflow())
+    limits = dict(
+        expected_count=2,
+        max_output_bytes=1024,
+        max_total_output_bytes=2048,
+        max_image_dimension=2,
+        max_image_pixels=4,
+    )
+    decoded = _decode_and_verify_outputs(raw, **limits)
+    for index, (output, content, blank) in enumerate(decoded):
+        assert isinstance(output, BinaryComfyOutput)
+        assert content is output.content
+        assert content == _image_bytes(output.media_type)
+        assert output.output_index == index
+        assert not blank
+    for name in limits:
+        with pytest.raises(WorkerOutputError):
+            _decode_and_verify_outputs(raw, **{**limits, name: 1})
+    with pytest.raises(WorkerOutputError):
+        _decode_and_verify_outputs([decoded[0][0]] * 2, **limits)
+    black = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(black, "PNG")
+    zero = BinaryComfyOutput(output_index=0, media_type="image/png", content=black.getvalue())
+    assert _decode_and_verify_outputs([zero, decoded[1][0]], **limits)[0][2]
 
 
 def _image_bytes(media_type: str = "image/png") -> bytes:
@@ -352,6 +390,32 @@ class _FakeClock:
 
     def sleep(self, seconds: float) -> None:
         self.current += seconds
+
+
+def test_stable_renders_reduce_handoff_delay_and_back_off_when_pace_changes() -> None:
+    clock = _FakeClock()
+    handler, calls = _success_handler()
+    ready_at = 0.0
+    with ComfyExecutor(
+        transport=httpx2.MockTransport(
+            lambda request: (
+                _json_response({})
+                if request.url.path.startswith("/history/") and clock.current < ready_at
+                else handler(request)
+            )
+        ),
+        monotonic=clock.monotonic,
+        sleep=clock.sleep,
+    ) as executor:
+        delays = []
+        for duration in (9.08, 9.08, 9.08, 9.08, 18.08, 9.08):
+            ready_at = clock.current + duration
+            executor.execute(_workflow())
+            delays.append(clock.current - ready_at)
+    assert delays[:3] == pytest.approx([0.42] * 3)
+    assert 0 <= delays[3] <= 0.1
+    assert delays[-1] == pytest.approx(0.42)
+    assert sum(request.url.path == "/prompt" for request in calls) == len(delays)
 
 
 def test_timeout_best_effort_interrupts_and_remains_redacted() -> None:

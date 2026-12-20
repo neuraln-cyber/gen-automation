@@ -70,6 +70,13 @@ For large sets, **Build a large wildcard queue quickly** accepts one compact
 `image-count wildcard-name` line per stage. For example, `50 sfw`, `100 nnsfw`,
 `50 nsfw`, `20 oral`, `100 reworked`, and `20 group` creates all six batch cards
 in exactly that order while copying the shared starting prompt into each one.
+**Append to batches** keeps the existing draft and adds the sequence at the
+end, naming duplicates separately. **Replace batches** builds a fresh list.
+**Undo delete** restores the last removed row while this draft is open.
+With multiple batches, set a count, orientation or both and choose **Apply to
+all**. Blank values leave that setting alone. **Undo** restores the prior
+values until the affected fields are edited or the draft replaced. Neither
+operation changes prompts, seeds, LoRAs or previously queued jobs.
 The summary shows the model, base dimensions, sampler, image count, and GPU
 jobs. Select a batch in the summary to jump to its prompt. Swap width and
 height in Image settings to rotate the base canvas. The maximum final set
@@ -139,3 +146,18 @@ After a successful submission the browser opens
 size, expected raw outputs, and job-state counts. No provider credential is
 needed for this preparation step; queued jobs begin when the cloud GPU
 controller is enabled.
+
+The status page distinguishes jobs awaiting provider pickup, jobs reported
+running and results being verified. Its activity strip uses the last available
+master, not the age of the page. A pace and approximate time remaining appear
+only while running, with at least four saves spanning 30 seconds in the last
+five minutes. Sparse, stale or near-simultaneous samples suppress estimates.
+The ten-minute notices are informational; they never restart a worker or
+resubmit a job. While generating, **Use in New set** on a saved result opens
+its settings as an editable draft. A late save slots into the planned order.
+
+In open review tasks with multiple batches, the batch dropdown combines
+with decision and X filters. **Select visible** respects both filters; use
+**Clear hidden** to remove previous selections outside the current view.
+The keep-undecided shortcut applies to the selected batch, or the whole set
+when all batches are shown. Finishing and packaging still cover the whole set.

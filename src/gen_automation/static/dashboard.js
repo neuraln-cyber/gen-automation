@@ -1455,6 +1455,9 @@
     const randomSeedButton = form.querySelector("[data-random-seed]");
     const batchSequenceInput = form.querySelector("[data-batch-sequence-input]");
     const batchSequenceApply = form.querySelector("[data-batch-sequence-apply]");
+    const batchSequenceAppend = form.querySelector("[data-batch-sequence-append]");
+    const undoRemove = form.querySelector("[data-undo-remove-batch]");
+    let removedBatch = null;
     const batchSequenceStatus = form.querySelector("[data-batch-sequence-status]");
     const defaultPrompt = form.querySelector("[data-default-prompt]");
     const defaultNegative = form.querySelector("[data-default-negative]");
@@ -1489,7 +1492,14 @@
     document.documentElement.classList.add("dashboard-enhanced");
     if (defaultPrompt) defaultPrompt.required = false;
 
-    const field = (row, name) => row.querySelector(`[data-batch-field="${name}"]`);
+    const rowControls = new WeakMap();
+    const field = (row, name) => {
+      if (!rowControls.has(row)) {
+        rowControls.set(row, new Map(Array.from(row.querySelectorAll("[data-batch-field]"),
+          input => [input.dataset.batchField, input])));
+      }
+      return rowControls.get(row).get(name);
+    };
     const activeCompositionMode = () => {
       const requested = form.querySelector('[name="composition_mode"]:checked')?.value
         || namedControl(form, "composition_mode")?.value;
@@ -1712,6 +1722,7 @@
     const replaceBatchPlan = (requested) => {
       const batches = normalizeAutomationPresetBatchPlan(requested);
       if (!batches) return false;
+      removedBatch = null;
       list.replaceChildren();
       lastPrompt = null;
       batches.forEach((batch, index) => {
@@ -1751,8 +1762,8 @@
       return unknownWildcards.length > 0;
     };
 
-    const setBatchValidity = () => {
-      const rows = batchRows();
+    const rowWarnings = new WeakMap();
+    const setBatchValidity = (rows = batchRows(), changed = null) => {
       const names = new Map();
       const activeFields = activeControlledOverrideFields();
       let hasUnknownWildcard = false;
@@ -1776,6 +1787,11 @@
         const duplicate = key && names.has(key);
         nameInput.setCustomValidity(duplicate ? "Batch labels must be unique." : "");
         if (key && !duplicate) names.set(key, row);
+        if (changed && changed !== row && rowWarnings.has(row)) {
+          hasUnknownWildcard = rowWarnings.get(row) || hasUnknownWildcard;
+          return;
+        }
+        let invalid = false;
         const wildcardFields = [
           "prompt",
           "negative_prompt",
@@ -1788,16 +1804,14 @@
         ];
         wildcardFields
           .forEach((name) => {
-            hasUnknownWildcard = applyWildcardValidity(field(row, name)) || hasUnknownWildcard;
+            invalid = applyWildcardValidity(field(row, name)) || invalid;
           });
+        rowWarnings.set(row, invalid);
+        hasUnknownWildcard = invalid || hasUnknownWildcard;
         CONTROLLED_BATCH_OVERRIDE_FIELDS
           .filter((name) => !wildcardFields.includes(name))
           .forEach((name) => field(row, name).setCustomValidity(""));
       });
-      const totalImages = rows.reduce(
-        (total, row) => total + Math.max(0, integerValue(field(row, "image_count").value)),
-        0,
-      );
       let invalidDetailerSize = false;
       if (detailerGuideSize instanceof HTMLInputElement
           && detailerMaxSize instanceof HTMLInputElement) {
@@ -1813,9 +1827,15 @@
       return { hasUnknownWildcard, invalidDetailerSize };
     };
 
-    const updateBuilder = () => {
+    // Narrow the hot path to a single row while typing. Structural, inherited
+    // and preset changes refresh everything. Submission always reads the DOM.
+    const rowPlans = new WeakMap();
+    const updateBuilder = (event) => {
       if (form.dataset.applyingAutomationProfile === "true") return;
+      const changed = event?.type === "input" && event.currentTarget === list
+        ? event.target.closest("[data-batch-row]") : null;
       const rows = batchRows();
+      const plan = [];
       const requestedPerJob = Math.max(
         1,
         integerValue(outputsPerJob && outputsPerJob.value, 1),
@@ -1824,11 +1844,18 @@
       let totalImages = 0;
       let totalJobs = 0;
       rows.forEach((row, index) => {
-        renderBatchOverrideControls(row);
-        const imageCount = Math.max(0, integerValue(field(row, "image_count").value));
-        const name = field(row, "name").value.trim() || `Batch ${index + 1}`;
+        const reuse = changed && changed !== row && rowPlans.has(row);
+        if (!reuse) {
+          renderBatchOverrideControls(row);
+          rowPlans.set(row, readRow(row));
+        }
+        const dimensions = rowPlans.get(row);
+        plan.push(dimensions);
+        const imageCount = Math.max(0, dimensions.image_count);
+        const name = dimensions.name || `Batch ${index + 1}`;
         totalImages += imageCount;
         totalJobs += Math.ceil(imageCount / perJob);
+        if (reuse) return;
         row.querySelector("[data-batch-number]").textContent = `Batch ${index + 1}`;
         row.querySelector("[data-batch-heading]").textContent = name;
         const wildcardNames = [
@@ -1847,7 +1874,6 @@
         const meta = row.querySelector("[data-batch-meta]");
         const wildcardSummary = row.querySelector("[data-batch-wildcard-summary]");
         const jobs = Math.ceil(imageCount / perJob);
-        const dimensions = readRow(row);
         const effectiveWidth = dimensions.width ?? integerValue(widthInput?.value, 0);
         const effectiveHeight = dimensions.height ?? integerValue(heightInput?.value, 0);
         if (meta) {
@@ -1873,7 +1899,11 @@
       const finalSetSize = Math.min(totalImages, maximumFinalSetSize);
       if (plannedJobCount) plannedJobCount.value = Math.max(1, totalJobs);
       addButtons.forEach((button) => { button.disabled = rows.length >= 50; });
-      planData.value = JSON.stringify(rows.map(readRow));
+      if (undoRemove) {
+        undoRemove.hidden = !removedBatch;
+        undoRemove.disabled = rows.length >= 50;
+      }
+      planData.value = JSON.stringify(plan);
 
       const batchesSummary = document.querySelector("#summary-batches");
       const imagesSummary = document.querySelector("#summary-images");
@@ -1897,9 +1927,9 @@
         item.textContent = finalSetSize.toLocaleString();
       });
 
-      const validity = setBatchValidity();
+      const validity = setBatchValidity(rows, changed);
       const unknownWildcard = validity.hasUnknownWildcard;
-      const missingPrompt = rows.some((row) => !field(row, "prompt").value.trim());
+      const missingPrompt = plan.some((batch) => !batch.prompt.trim());
       const tooManyJobs = totalJobs > maximumProviderJobs;
       if (note) {
         if (missingPrompt) {
@@ -1930,7 +1960,9 @@
           || validity.invalidDetailerSize
           || totalImages < 1;
       });
-      form.dispatchEvent(new CustomEvent("gen-automation:builder-updated"));
+      form.dispatchEvent(new CustomEvent("gen-automation:builder-updated", {
+        detail: {editingBatch: Boolean(changed), plan: plan.map(({name, image_count}) => ({name, image_count}))},
+      }));
     };
 
     let initialBatches = [];
@@ -1999,13 +2031,20 @@
 
     if (batchSequenceApply instanceof HTMLButtonElement
         && batchSequenceInput instanceof HTMLTextAreaElement) {
-      batchSequenceApply.addEventListener("click", () => {
+      const buildSequence = (append) => {
         try {
           const batches = parseBatchSequence();
-          list.replaceChildren();
-          lastPrompt = null;
-          batches.forEach((batch) => addBatch(batch));
-          batchRows().forEach((row) => {
+          if (append && batchRows().length + batches.length > 50) {
+            throw new Error("This would exceed 50 batches. Your current plan is unchanged.");
+          }
+          if (!append) {
+            list.replaceChildren();
+            removedBatch = null;
+            lastPrompt = null;
+          }
+          batches.forEach((batch) => {
+            if (append) batch.name = nextUniqueName(batch.name);
+            const row = addBatch(batch, null, true);
             row.classList.add("is-collapsed");
             const collapseButton = row.querySelector('[data-batch-action="collapse"]');
             if (collapseButton) {
@@ -2014,13 +2053,14 @@
             }
           });
           if (collapseAllButton instanceof HTMLButtonElement) {
-            collapseAllButton.textContent = "Expand all";
+            collapseAllButton.textContent = batchRows().every(row => row.classList.contains("is-collapsed"))
+              ? "Expand all" : "Collapse all";
           }
           updateBuilder();
           if (batchSequenceStatus instanceof HTMLOutputElement) {
             const total = batches.reduce((sum, batch) => sum + batch.image_count, 0);
             batchSequenceStatus.classList.remove("error");
-            batchSequenceStatus.textContent = `${batches.length} batches and ${total.toLocaleString()} images queued in this order.`;
+            batchSequenceStatus.textContent = `${append ? "Appended" : "Built"} ${batches.length} batches · ${total.toLocaleString()} images in this draft.`;
           }
         } catch (error) {
           if (batchSequenceStatus instanceof HTMLOutputElement) {
@@ -2031,8 +2071,20 @@
           }
           batchSequenceInput.focus();
         }
-      });
+      };
+      batchSequenceApply.addEventListener("click", () => buildSequence(false));
+      batchSequenceAppend?.addEventListener("click", () => buildSequence(true));
     }
+
+    undoRemove?.addEventListener("click", () => {
+      if (!removedBatch || batchRows().length >= 50) return;
+      const {row, next} = removedBatch;
+      list.insertBefore(row, next?.parentElement === list ? next : null);
+      removedBatch = null;
+      syncExperimentTopPromptsFromFirstBatch();
+      updateBuilder();
+      row.scrollIntoView({block: "nearest"});
+    });
 
     addButtons.forEach((button) => button.addEventListener("click", () => {
       const row = addBatch(newBatchDefaults());
@@ -2105,12 +2157,13 @@
       } else if (action === "remove" && batchRows().length > 1) {
         const replacement = row.nextElementSibling || row.previousElementSibling;
         const removedLastPrompt = Boolean(lastPrompt && row.contains(lastPrompt));
+        removedBatch = {row, next: row.nextElementSibling};
         row.remove();
         if (removedLastPrompt) lastPrompt = replacement ? field(replacement, "prompt") : null;
       } else if (action === "duplicate") {
         const copy = readRow(row);
         copy.name = nextUniqueName(`${copy.name || "Batch"} copy`);
-        const duplicate = addBatch(copy, row.nextElementSibling);
+        const duplicate = addBatch(copy, row.nextElementSibling, true);
         field(duplicate, "name").focus();
       } else if (action === "collapse") {
         const collapsed = row.classList.toggle("is-collapsed");
@@ -2250,7 +2303,8 @@
       }
       planData.value = JSON.stringify(plan);
       if (plannedJobCount) {
-        const perJob = Math.max(1, integerValue(outputsPerJob && outputsPerJob.value, 1));
+        const perJob = Math.min(signedOutputsPerJobCap,
+          Math.max(1, integerValue(outputsPerJob && outputsPerJob.value, 1)));
         plannedJobCount.value = plan.reduce(
           (total, batch) => total + Math.ceil(batch.image_count / perJob),
           0,
@@ -3555,6 +3609,13 @@
     deferred.forEach((card) => reviewObserver.observe(card));
   }
 
+  const reviewMatches = (card, filter, batch) =>
+    (!batch || card.dataset.batchIndex === batch) && (
+      filter === "all" || card.dataset.decision === filter
+      || (filter === "x" && card.dataset.selectedForX === "true")
+      || (filter === "semantic" && card.dataset.semanticFlagged === "true")
+    );
+
   let bulkBindings;
   function initializeBulkReview() {
     bulkBindings?.abort();
@@ -3574,6 +3635,22 @@
     const countLabels = document.querySelectorAll("[data-selected-count]");
     const selectionStatus = form.querySelector("[data-bulk-selection-status]");
     const acceptUndecidedButton = document.querySelector("[data-accept-undecided]");
+    const batchPicker = selectionRoot.querySelector("[data-review-batch]");
+    const cards = Array.from(selectionRoot.querySelectorAll("[data-review-asset]"));
+    if (batchPicker) {
+      const groups = new Map();
+      for (const {dataset} of cards) {
+        const key = dataset.batchIndex;
+        if (!key) continue;
+        if (!groups.has(key)) groups.set(key, {name: dataset.batchName, count: 0});
+        groups.get(key).count += 1;
+      }
+      batchPicker.length = 1;
+      for (const [key, group] of [...groups].sort(([a],[b]) => Number(a) - Number(b))) {
+        batchPicker.add(new Option(`${group.name || "Batch"} · ${group.count}`, key));
+      }
+      batchPicker.hidden = groups.size < 2;
+    }
     const bulkReasonInput = form.querySelector('input[name="reason_code"]');
     const currentXCount = Math.max(0, integerValue(form.dataset.xSelectedCount, 0));
     const xCapacity = Math.max(1, integerValue(form.dataset.xCapacity, 4));
@@ -3763,6 +3840,7 @@
           const card = checkbox.closest(".asset-card");
           checkbox.checked = Boolean(
             card
+            && reviewMatches(card, "all", batchPicker?.value)
             && card.dataset.decision === "undecided"
             && card.dataset.aiExcluded !== "true",
           );
@@ -3785,6 +3863,21 @@
         form.requestSubmit(acceptButton);
       });
     }
+    const filterCards = (filter) => {
+      const batch = batchPicker?.value || "";
+      for (const card of cards) card.hidden = !reviewMatches(card, filter, batch);
+      if (acceptUndecidedButton) {
+        acceptUndecidedButton.textContent = batch ? "Keep undecided in this batch"
+          : "Keep all undecided";
+      }
+      lastClickedCheckbox = null;
+      updateExcludedHeadings();
+      updateSelection();
+    };
+    batchPicker?.addEventListener("change", () => {
+      const active = selectionRoot.querySelector("[data-review-filter].active");
+      filterCards(active?.dataset.reviewFilter || "all");
+    }, {signal: bulkBindings.signal});
     document.querySelectorAll("[data-review-filter]").forEach((button) => {
       button.addEventListener("click", () => {
         const filter = button.dataset.reviewFilter;
@@ -3792,16 +3885,8 @@
           item.classList.toggle("active", item === button);
           item.setAttribute("aria-pressed", String(item === button));
         });
-        document.querySelectorAll(".asset-card[data-decision]").forEach((card) => {
-          const matches = filter === "all"
-            || card.dataset.decision === filter
-            || (filter === "x" && card.dataset.selectedForX === "true")
-            || (filter === "semantic" && card.dataset.semanticFlagged === "true");
-          card.hidden = !matches;
-        });
-        updateExcludedHeadings();
-        updateSelection();
-      });
+        filterCards(filter);
+      }, {signal: bulkBindings.signal});
     });
     updateExcludedHeadings();
     updateSelection();
@@ -3867,6 +3952,7 @@
     const activeSort = document.querySelector("[data-asset-sort].active");
     const formCard = form.closest("[data-review-asset]");
     return {
+      activeBatch: document.querySelector("[data-review-batch]")?.value || "",
       activeFilter: activeFilter instanceof HTMLElement
         ? activeFilter.dataset.reviewFilter || "all"
         : "all",
@@ -3996,10 +4082,15 @@
       }
     }
 
+    const batchPicker = workspace.querySelector("[data-review-batch]");
+    if (batchPicker && state.activeBatch) {
+      batchPicker.value = state.activeBatch;
+      if (!batchPicker.value) batchPicker.value = "";
+    }
     const filterButton = Array.from(workspace.querySelectorAll("[data-review-filter]")).find(
       (button) => button.dataset.reviewFilter === state.activeFilter,
     );
-    if (filterButton instanceof HTMLButtonElement) filterButton.click();
+    (filterButton || workspace.querySelector('[data-review-filter="all"]'))?.click();
 
     document.dispatchEvent(new CustomEvent("gen-automation:assets-updated", {
       detail: { root: workspace },
@@ -4224,11 +4315,8 @@
     const activeFilter = workspace.querySelector("[data-review-filter].active");
     if (!(activeFilter instanceof HTMLElement)) return;
     const filter = activeFilter.dataset.reviewFilter || "all";
-    const matches = filter === "all"
-      || card.dataset.decision === filter
-      || (filter === "x" && card.dataset.selectedForX === "true")
-      || (filter === "semantic" && card.dataset.semanticFlagged === "true");
-    card.hidden = !matches;
+    const batch = workspace.querySelector("[data-review-batch]")?.value;
+    card.hidden = !reviewMatches(card, filter, batch);
   };
 
   const applyReviewCardDecision = (card, decision, reason = "") => {
@@ -5972,7 +6060,7 @@
     root.querySelectorAll("[data-generation-details]").forEach((panel) => {
       if (initializedGenerationDetails.has(panel)) return;
       initializedGenerationDetails.add(panel);
-      const shortcut = panel.closest("[data-review-asset]")?.querySelector("[data-reuse-in-new-set]");
+      const shortcut = panel.closest("[data-review-asset], [data-asset-card]")?.querySelector("[data-reuse-in-new-set]");
       if (shortcut) {
         shortcut.hidden = false;
         shortcut.addEventListener("click", async () => {
@@ -6008,7 +6096,8 @@
     });
     document.addEventListener("gen-automation:assets-updated", (event) => {
       const root = event.detail && event.detail.root;
-      bindGenerationDetails(root || document);
+      if (event.detail?.addedCards) event.detail.addedCards.forEach(bindGenerationDetails);
+      else bindGenerationDetails(root || document);
     });
   }
 
@@ -6236,6 +6325,8 @@
     let networkFailures = 0;
     let terminalAfterRefresh = false;
     let lastGenerated = -1;
+    let incompleteReads = 0;
+    let rescanned = false;
     let stopped = false;
     let refreshing = false;
     let refreshRequested = false;
@@ -6278,6 +6369,7 @@
         : "";
       return {
         assetId,
+        savedAt: Date.parse(item.available_at),
         batchImageNumber: positiveInteger(item.batch_image_number, 0),
         batchIndex: Math.max(0, integerValue(item.batch_index, 0)),
         batchName,
@@ -6367,7 +6459,13 @@
         ),
       );
       const details = createGenerationDetails(asset);
-      if (details) body.append(details);
+      if (details) {
+        const reuse = createNode("button", "secondary-button reuse-settings", "Use in New set");
+        reuse.type = "button";
+        reuse.dataset.reuseInNewSet = "";
+        reuse.hidden = true;
+        body.append(reuse, details);
+      }
       if (asset.downloadUrl) {
         const download = createNode("a", "download", "Download exact raw master");
         download.dataset.assetDownload = "";
@@ -6386,16 +6484,26 @@
       || left.assetId.localeCompare(right.assetId)
     );
 
-    const reorderCards = () => {
-      const ordered = Array.from(assets.values()).sort(compareAssets);
-      ordered.forEach((asset, index) => {
-        const current = grid.children.item(index);
-        if (current !== asset.card) grid.insertBefore(asset.card, current || null);
-      });
+    const ordered = [];
+    const reorderCards = (incoming) => {
+      // Most pages just append. A late save belongs in its original slot;
+      // never move the existing cards or rescan their image/settings controls.
+      for (const asset of incoming.sort(compareAssets)) {
+        let low = 0;
+        let high = ordered.length;
+        while (low < high) {
+          const middle = Math.floor((low + high) / 2);
+          if (compareAssets(ordered[middle], asset) < 0) low = middle + 1;
+          else high = middle;
+        }
+        grid.insertBefore(asset.card, ordered[low]?.card || null);
+        ordered.splice(low, 0, asset);
+      }
     };
 
     const renderLatestAsset = (asset) => {
       if (!(latest instanceof HTMLElement) || !(latestImage instanceof HTMLImageElement)) return;
+      if (assets.get(latestAssetId)?.savedAt > asset.savedAt) return;
       latestAssetId = asset.assetId;
       const label = assetLabel(asset);
       latestImage.src = asset.previewUrl;
@@ -6437,24 +6545,23 @@
     };
 
     const addAssets = (items) => {
-      let added = 0;
-      let latestAdded = null;
+      const incoming = [];
       items.forEach((item) => {
         const asset = normalizedAsset(item);
         if (!asset || assets.has(asset.assetId)) return;
         asset.card = createAssetCard(asset);
         assets.set(asset.assetId, asset);
-        latestAdded = asset;
-        added += 1;
+        incoming.push(asset);
       });
-      if (added === 0) return 0;
-      reorderCards();
+      if (!incoming.length) return 0;
+      const latestAdded = incoming[incoming.length - 1];
+      reorderCards(incoming);
       renderLatestAsset(latestAdded);
       renderCount();
       document.dispatchEvent(new CustomEvent("gen-automation:assets-updated", {
-        detail: { root: grid, generated: assets.size, expected },
+        detail: { root: grid, generated: assets.size, expected, addedCards: incoming.map(a => a.card) },
       }));
-      return added;
+      return incoming.length;
     };
 
     const schedule = (delay) => {
@@ -6488,6 +6595,7 @@
         if (cursor) url.searchParams.set("cursor", cursor);
         const response = await fetch(url.href, {
           method: "GET",
+          signal: globalThis.AbortSignal?.timeout?.(15000),
           credentials: "same-origin",
           cache: "no-store",
           headers: { Accept: "application/json" },
@@ -6527,10 +6635,30 @@
           return;
         }
         immediatePages = 0;
-        if (payload.complete === true || terminalRequest) {
+        const terminal = payload.complete === true || terminalRequest;
+        // A commit can arrive behind the (available_at, id) cursor. Confirm
+        // the gap first, then replay metadata once per gap, retaining the DOM.
+        if (lastGenerated > assets.size) {
+          incompleteReads += 1;
+          if (previousCursor && !rescanned && (terminal || incompleteReads >= 2)) {
+            rescanned = true;
+            cursor = "";
+            refreshRequested = true;
+            if (status) status.textContent = "Checking for late images…";
+            return;
+          }
+          if (terminal) {
+            stopWithMessage(`Showing ${assets.size} of ${lastGenerated} saved images. Refresh to check missing previews.`);
+            return;
+          }
+        } else {
+          incompleteReads = 0;
+          rescanned = false;
+        }
+        if (terminal) {
           stopWithMessage(
             assets.size > 0
-              ? `All ${assets.size} available images are shown. Ranking may still be finishing.`
+              ? `All ${assets.size} available images are shown.`
               : "Generation finished without an available image preview.",
           );
           return;
@@ -6573,6 +6701,30 @@
     timer = window.setTimeout(refresh, 500);
   }
 
+  function renderGenerationActivity(node, activity) {
+    if (!node) return;
+    node.hidden = !activity;
+    if (!activity) return;
+    const show = (name, value) => {
+      const field = node.querySelector(`[data-activity-${name}]`);
+      if (field && field.textContent !== value) field.textContent = value;
+    };
+    const duration = (seconds) => {
+      if (seconds < 60) return `${seconds}s`;
+      const minutes = Math.floor(seconds / 60);
+      if (minutes < 60) return `${minutes}m`;
+      return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+    };
+    show("running", String(activity.running));
+    show("submitted", String(activity.submitted));
+    show("age", activity.last_save_seconds == null ? "No saves yet"
+      : activity.last_save_seconds < 5 ? "Just now" : duration(activity.last_save_seconds) + " ago");
+    show("pace", activity.seconds_per_image ? `${activity.seconds_per_image}s / image` : "—");
+    show("eta", activity.remaining_seconds ? "~" + duration(activity.remaining_seconds) : "—");
+    show("notice", activity.notice || "");
+    node.querySelector("[data-activity-notice]").hidden = !activity.notice;
+  }
+
   function initializeGenerationProgress() {
     const panel = document.querySelector("[data-generation-progress]");
     if (!panel || !panel.dataset.progressUrl) return;
@@ -6589,6 +6741,8 @@
     ]);
     const stageBadge = document.querySelector("[data-progress-stage-badge]");
     const stageLabel = panel.querySelector("[data-progress-stage-label]");
+    const stepLabel = panel.querySelector("[data-progress-step]");
+    const activity = panel.querySelector("[data-generation-activity]");
     const imageCount = panel.querySelector("[data-progress-image-count]");
     const progressBar = panel.querySelector("[data-progress-bar]");
     const detail = panel.querySelector("[data-progress-detail]");
@@ -6611,6 +6765,7 @@
     let liveGenerated = 0;
     let liveExpected = 0;
     let stopSubmissionPending = false;
+    let activeRead = null;
 
     const safeCount = (value) => (
       Number.isInteger(value) && value >= 0 ? value : 0
@@ -6699,6 +6854,8 @@
       const unfinishedJobs = Math.max(0, totalJobs - completedJobs - failedJobs);
 
       panel.dataset.progressStage = stageKey;
+      if (stepLabel) stepLabel.textContent = `Step ${stageStep} of 5`;
+      renderGenerationActivity(activity, payload.activity);
       if (stageBadge) {
         stageBadge.className = `status ${stageKey}`;
         stageBadge.textContent = typeof payload.stage.label === "string"
@@ -6722,7 +6879,11 @@
       if (releasePhase && typeof payload.phase === "string") {
         releasePhase.textContent = payload.phase.replaceAll("_", " ");
       }
-      renderJobStates(payload.jobs.states);
+      const stateSignature = JSON.stringify(payload.jobs.states);
+      if (jobStates && jobStates.dataset.signature !== stateSignature) {
+        renderJobStates(payload.jobs.states);
+        jobStates.dataset.signature = stateSignature;
+      }
       updatePipeline(stage);
       renderStopState(payload);
       gpuBilling?.render(payload.gpu_billing);
@@ -6755,8 +6916,13 @@
         schedule(10000);
         return;
       }
+      if (activeRead || stopSubmissionPending) return;
+      const read = new AbortController();
+      activeRead = read;
+      const timeout = window.setTimeout(() => read.abort(), 15000);
       try {
         const response = await fetch(panel.dataset.progressUrl, {
+          signal: read.signal,
           method: "GET",
           credentials: "same-origin",
           cache: "no-store",
@@ -6764,6 +6930,7 @@
         });
         if (response.redirected || !response.ok) throw new Error("progress unavailable");
         const payload = await response.json();
+        if (activeRead !== read) return;
         if (!render(payload)) throw new Error("invalid progress response");
         networkFailures = 0;
         const releaseTerminal = payload.ready_for_review === true
@@ -6780,9 +6947,14 @@
         }));
         if (!terminal) schedule(safeCount(payload.poll_after_ms) || 5000);
       } catch (_error) {
+        if (activeRead !== read) return;
+        renderGenerationActivity(activity, null);
         networkFailures += 1;
         if (detail) detail.textContent = "Connection interrupted. Retrying automatically…";
         schedule(Math.min(30000, 3000 * (2 ** Math.min(networkFailures, 3))));
+      } finally {
+        window.clearTimeout(timeout);
+        if (activeRead === read) activeRead = null;
       }
     };
 
@@ -6807,6 +6979,8 @@
         const stopUrl = new URL(stopForm.action, window.location.href);
         if (stopUrl.origin !== window.location.origin) return;
         stopSubmissionPending = true;
+        activeRead?.abort();
+        activeRead = null;
         if (stopConfirm instanceof HTMLButtonElement) stopConfirm.disabled = true;
         if (stopError) stopError.hidden = true;
         renderStopState({ stop: { requested: false, available: false } });
@@ -6853,6 +7027,7 @@
             stopError.hidden = false;
           }
           renderStopState({ stop: { requested: false, available: true } });
+          schedule(2000);
         }
       });
     }

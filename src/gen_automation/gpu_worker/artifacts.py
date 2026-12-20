@@ -648,7 +648,10 @@ async def bootstrap_artifacts(
             raise ArtifactBootstrapError("artifact bootstrap failed")
         _validate_root_identity(root)
         destination = root.path / artifact.target_filename
-        adopted = _adopt_existing(destination, artifact)
+        # A warm restart can hash several GB. Keep the health endpoint responsive
+        # without opening multiple models at once or weakening verification.
+        adopted = await asyncio.to_thread(_adopt_existing, destination, artifact)
+        _validate_root_identity(root)
         if not adopted:
             required_bytes_by_device[root.device] = (
                 required_bytes_by_device.get(root.device, 0) + artifact.exact_size_bytes

@@ -1404,10 +1404,14 @@
       invalidateReviewIndex();
       const root = event.detail && event.detail.root;
       const activeAssetId = activeCard?.dataset.assetId || "";
-      bindCards(root || document);
-      bindReviewLaunchers(root || document);
-      restoreInspectionState();
-      applyDensity(storedDensity());
+      if (event.detail?.addedCards) {
+        event.detail.addedCards.forEach(bindCard);
+      } else {
+        bindCards(root || document);
+        bindReviewLaunchers(root || document);
+        restoreInspectionState();
+        applyDensity(storedDensity());
+      }
       if (viewer.dialog.open && activeAssetId) {
         const refreshedCard = assetCards().find(
           (candidate) => candidate.dataset.assetId === activeAssetId,

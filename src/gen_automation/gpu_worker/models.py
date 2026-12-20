@@ -282,12 +282,21 @@ class ReferencedGenerateEnvelope(BaseModel):
 type SignedGenerateEnvelope = GenerateEnvelope | ReferencedGenerateEnvelope
 
 
-class ComfyOutput(BaseModel):
+class _ComfyOutputHeader(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     output_index: int = Field(ge=0, le=MAX_HARD_OUTPUTS - 1)
     media_type: Literal["image/png", "image/jpeg", "image/webp"]
+
+
+class ComfyOutput(_ComfyOutputHeader):
     data_base64: Base64Text
+
+
+class BinaryComfyOutput(_ComfyOutputHeader):
+    """Local handoff only. The signed request and upload formats do not change."""
+
+    content: bytes = Field(min_length=1, max_length=MAX_HARD_OUTPUT_BYTES, repr=False)
 
 
 class UploadedOutput(BaseModel):

@@ -337,7 +337,7 @@ def build_comfy_command(
         "--whitelist-custom-nodes",
         "ComfyUI-Impact-Pack",
         "ComfyUI-Impact-Subpack",
-        "--disable-api-nodes",
+        "--offline",
         "--disable-metadata",
         "--models-directory",
         settings.checkpoint_root.parent.as_posix(),
@@ -1395,6 +1395,7 @@ async def _serve_worker_lifecycle(
         startup_stage[0] = "executor_initialization"
         executor = ComfyExecutor(
             base_url=settings.comfy_base_url,
+            binary_outputs=True,
             execution_timeout_seconds=settings.comfy_execution_timeout_seconds,
             max_output_bytes=settings.max_output_bytes,
             max_total_output_bytes=settings.max_total_output_bytes,

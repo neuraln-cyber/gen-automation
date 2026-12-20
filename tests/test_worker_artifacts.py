@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import threading
 import zipfile
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -414,7 +415,18 @@ async def test_materializes_a_hash_verified_detector_only_into_the_bbox_root(
 @pytest.mark.asyncio
 async def test_adopts_only_an_existing_exact_regular_file_without_downloading(
     model_roots: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    event_loop_thread = threading.get_ident()
+    verify_file = worker_artifacts._verify_open_file
+    verified_off_loop = False
+
+    def check_thread(descriptor: int, opened: os.stat_result, artifact: ModelArtifactSpec) -> None:
+        nonlocal verified_off_loop
+        verified_off_loop = threading.get_ident() != event_loop_thread
+        verify_file(descriptor, opened, artifact)
+
+    monkeypatch.setattr(worker_artifacts, "_verify_open_file", check_thread)
     checkpoint_root, lora_root = model_roots
     content = _safetensors()
     artifact = _artifact(content)
@@ -431,6 +443,7 @@ async def test_adopts_only_an_existing_exact_regular_file_without_downloading(
 
     assert downloader.calls == []
     assert result.artifacts[0].adopted_existing
+    assert verified_off_loop
     assert destination.read_bytes() == content
 
 

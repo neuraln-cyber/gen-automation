@@ -155,6 +155,23 @@ def image_work_snapshot(connection):
     return dict(connection.execute(text(IMAGE_WORK_QUERY)).mappings().one())
 
 
+def other_work_snapshot(connection):
+    # Deploying the dashboard also restarts the controller. Check its other
+    # consumers here, not just before merging while builds may still take minutes.
+    return dict(connection.execute(text("""
+        SELECT
+          EXISTS (SELECT 1 FROM i2v_jobs WHERE state IN
+            ('claimed','running','cancel_requested')) OR
+          EXISTS (SELECT 1 FROM i2v_attempts WHERE state IN ('created','running')) AS video,
+          EXISTS (SELECT 1 FROM derivative_jobs WHERE state IN ('claimed','processing')) OR
+          EXISTS (SELECT 1 FROM finished_set_archives WHERE state='processing') AS preparing,
+          EXISTS (SELECT 1 FROM mega_deliveries WHERE state='claimed') OR
+          EXISTS (SELECT 1 FROM mega_set_deliveries WHERE state='claimed') AS exporting,
+          EXISTS (SELECT 1 FROM publication_attempts WHERE state IN ('claimed','processing')) OR
+          EXISTS (SELECT 1 FROM lora_import_jobs WHERE state='claimed') AS transfers
+    """)).mappings().one())
+
+
 def main():
     engine = None
     try:
@@ -170,12 +187,14 @@ def main():
             connection.exec_driver_sql("SET LOCAL statement_timeout = '10s'")
             connection.exec_driver_sql("SET LOCAL lock_timeout = '2s'")
             snapshot = image_work_snapshot(connection)
+            snapshot.update(other_work_snapshot(connection))
             connection.rollback()
         if any(snapshot.values()):
             print(
                 "Image-work preflight refused: "
                 + " ".join(f"{key}={int(bool(snapshot[key]))}" for key in (
-                    "active_jobs", "active_attempts", "queued_jobs"
+                    "active_jobs", "active_attempts", "queued_jobs",
+                    "video", "preparing", "exporting", "transfers"
                 )),
                 file=sys.stderr,
             )
@@ -197,7 +216,7 @@ def main():
 if __name__ == "__main__":
     sys.exit(main())
 IMAGE_WORK_PREFLIGHT
-    fail "active image work exists or the read-only idle check was unavailable; deployment refused"
+    fail "active work exists or the read-only idle check was unavailable; deployment refused"
 }
 
 restore_previous_deployment() {

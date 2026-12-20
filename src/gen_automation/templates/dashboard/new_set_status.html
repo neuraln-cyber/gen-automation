@@ -83,7 +83,7 @@
   >
     <div class="panel-heading">
       <div>
-        <span class="workflow-label">Step {{ release.stage.step }} of {{ release.stage.step_count }}</span>
+        <span class="workflow-label" data-progress-step>Step {{ release.stage.step }} of {{ release.stage.step_count }}</span>
         <h2 id="generation-progress-heading" data-progress-stage-label>
           {{ release.stage.label }}
         </h2>
@@ -103,6 +103,16 @@
     <p class="muted generation-progress-detail" role="status" aria-live="polite" data-progress-detail>
       {{ release.stage.detail }}
     </p>
+    <div class="studio-activity" data-generation-activity hidden>
+      <dl>
+        <div><dt>Jobs running</dt><dd data-activity-running></dd></div>
+        <div><dt>Awaiting pickup</dt><dd data-activity-submitted></dd></div>
+        <div><dt>Last image saved</dt><dd data-activity-age></dd></div>
+        <div><dt>Recent pace</dt><dd data-activity-pace></dd></div>
+        <div><dt>Est. remaining</dt><dd data-activity-eta></dd></div>
+      </dl>
+      <p class="studio-delay" data-activity-notice role="status" hidden></p>
+    </div>
     <p
       class="generation-stop-status"
       role="status"

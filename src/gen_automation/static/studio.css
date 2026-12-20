@@ -46,6 +46,22 @@ body.studio { background:var(--bg); color:var(--text); font: 15px/1.48 "Segoe UI
 .studio .filter-chip { border-radius:7px; font-size:13px; font-weight:550; }
 .studio .filter-chip.active { color:var(--accent); background:var(--accent-soft); border-color:#376256; }
 
+/* Passive telemetry: measured from verified saves, never from time on the page. */
+.studio-activity dl { margin:16px 0; display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:1px; border:1px solid var(--border); background:var(--border); border-radius:10px; overflow:hidden; }
+.studio-activity dl div { background:var(--bg-soft); padding:12px 16px; }
+.studio-activity dt { font-size:12px; color:var(--muted-strong); }
+.studio-activity dd { font-weight:600; font-variant-numeric:tabular-nums; margin:4px 0 0; color:var(--accent); }
+.studio-delay { padding:10px 14px; color:#f6cb84; background:#392e1d; border-radius:7px; }
+
+.studio-bulk-plan { display:flex; flex-wrap:wrap; align-items:end; gap:10px; padding:14px; background:var(--bg-soft); border-radius:10px; }
+.studio-bulk-plan label { display:grid; gap:6px; flex:1 1 155px; font-size:13px; font-weight:550; color:var(--muted-strong); }
+.studio-bulk-plan :is(select,input) { width:100%; min-height:40px; }
+.studio-bulk-plan output { flex-basis:100%; color:var(--muted-strong); font-size:13px; }
+.studio-bulk-plan output:empty { display:none; }
+.studio .studio-bulk-plan button { white-space:nowrap; }
+
+.studio select[data-review-batch] { width:auto; max-width:min(100%,300px); padding:7px 30px 7px 10px; font-size:14px; }
+
 /* Library */
 .studio-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:14px; justify-content:space-between; margin-block:28px 18px; }
 .studio-search { position:relative; flex:1 1 200px; max-width:370px; }

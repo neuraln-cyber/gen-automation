@@ -1,11 +1,11 @@
-# ComfyUI v0.28.0 requirements at commit
-# 700821e1364eaab0e8f21c538a2131719fec57bf.
+# ComfyUI v0.49.0 requirements at commit
+# 81ede5430d11d1b4020e8bf0d84fbf990896696e.
 #
 # torch/torchvision/torchaudio are intentionally supplied by the immutable
 # PyTorch CUDA base image and verified during the image build.
-comfyui-frontend-package==1.45.21
-comfyui-workflow-templates==0.11.9
-comfyui-embedded-docs==0.5.8
+comfyui-frontend-package==1.61.21
+comfyui-workflow-templates==0.11.135
+comfyui-embedded-docs==0.5.20
 torchsde
 numpy>=1.25.0
 einops
@@ -25,8 +25,8 @@ sqlalchemy>=2.0.0
 filelock
 # PyAV and OpenCV (including ultralytics' opencv-python) come from
 # media-runtime/linux-cp312.explicit, with a single patched FFmpeg ABI.
-comfy-kitchen==0.2.20
-comfy-aimdo==0.4.10
+comfy-kitchen==0.2.44
+comfy-aimdo==0.6.2
 requests
 simpleeval>=1.0.0
 blake3

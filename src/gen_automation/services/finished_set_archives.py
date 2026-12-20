@@ -934,13 +934,17 @@ async def _load_plan(
         raise _FinishedSetArchiveContractError(
             "completed review has duplicate full derivative outputs"
         )
-    release_jobs = tuple(
-        (
-            await session.scalars(
-                select(GenerationJob).where(GenerationJob.release_version_id == version.id)
-            )
-        ).all()
-    )
+    # Modern selections already freeze the complete ordering at review. Avoid
+    # reading every prompt and workflow again when packaging those releases.
+    release_jobs: tuple[GenerationJob, ...] = ()
+    if any(selection.source_generation_queue_position is None for selection, *_ in rows):
+        release_jobs = tuple(
+            (
+                await session.scalars(
+                    select(GenerationJob).where(GenerationJob.release_version_id == version.id)
+                )
+            ).all()
+        )
     queue_offsets = generation_queue_offsets(release_jobs)
     jobs_by_id = {job.id: job for job in release_jobs}
     ordered_rows: list[

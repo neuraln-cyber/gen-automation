@@ -60,6 +60,25 @@ Together these checks prevent a release from referring to a display name, stale
 file, or model that is absent from the running worker. The signed GPU worker repeats the graph
 geometry check immediately before the exact graph reaches ComfyUI.
 
+## Worker handoff and timing
+
+The image worker verifies existing model files off the HTTP event loop, one
+file at a time. This keeps health checks responsive during warm starts without
+claiming readiness before the same hash and format checks finish.
+
+The built-in Comfy executor passes the original image bytes directly to the
+validator. External executors can still return the legacy base64 representation.
+Both paths require matching indices, byte and pixel bounds, a decodable single
+frame and the existing exact-zero check before an ordered upload. This does not
+re-encode images, change the signed graph or change the number of GPU jobs.
+
+For stable batches the worker checks its local Comfy history every 100 ms near
+the expected finish time. This only happens at the default polling interval
+after three completions of at least two seconds within a one-second spread.
+Outside the 800 ms window on either side of the median, or on a transient
+failure, the normal interval applies. The execution deadline, retry budget,
+provider polling and upload protocol are unchanged.
+
 ## Registering the template
 
 Upload the exact workflow bytes to the private workflow object key, calculate
@@ -168,6 +187,9 @@ LoRAs are not spatially isolated by this profile.
 
 The worker image pins:
 
+- ComfyUI v0.49.0 (commit `81ede5430d11d1b4020e8bf0d84fbf990896696e`),
+  with its matching Kitchen and Aimdo versions; CI checks the model-free
+  image workflow node registry over loopback in offline mode;
 - Impact Pack commit `429d0159ad429e64d2b3916e6e7be9c22d025c3c`;
 - Impact Subpack commit `50c7b71a6a224734cc9b21963c6d1926816a97f1`;
 - every Python dependency and wheel hash in `requirements-comfy.lock`; and
@@ -305,7 +327,7 @@ hidden or unavailable until its exact template and `controlled_trio_v1`
 capability are approved; bundling the candidate file alone never enables it.
 
 Upstream contracts:
-[ComfyUI custom-node whitelist](https://github.com/Comfy-Org/ComfyUI/blob/700821e1364eaab0e8f21c538a2131719fec57bf/comfy/cli_args.py),
+[ComfyUI custom-node whitelist](https://github.com/Comfy-Org/ComfyUI/blob/81ede5430d11d1b4020e8bf0d84fbf990896696e/comfy/cli_args.py),
 [Impact Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack/tree/429d0159ad429e64d2b3916e6e7be9c22d025c3c),
 and
 [Impact Subpack](https://github.com/ltdrdata/ComfyUI-Impact-Subpack/tree/50c7b71a6a224734cc9b21963c6d1926816a97f1).

@@ -16,6 +16,7 @@ from gen_automation.services.new_sets import (
     GenerationProgressStage,
     GenerationProgressStageView,
     GenerationScoringProgress,
+    _generation_activity,
     _generation_progress_stage,
     _overlay_provider_preparation,
 )
@@ -109,6 +110,86 @@ def test_generation_progress_distinguishes_gpu_startup_from_active_generation(
     assert generating.step == 3
     assert "1 of 4" in generating.detail
     assert generating_error is None
+
+
+@pytest.mark.parametrize(
+    ("age", "span", "count", "pace", "delayed"),
+    [
+        (5, 120, 7, 20, False),
+        (10, 5, 7, None, False),
+        (0, 60, 2, None, False),
+        (100, 120, 7, None, False),
+        (630, 0, 0, None, True),
+    ],
+)
+def test_activity_uses_recent_saves_only(
+    age: int, span: int, count: int, pace: int | None, delayed: bool
+) -> None:
+    last = NOW.replace(tzinfo=None) - timedelta(seconds=age)
+    activity = _generation_activity(
+        now=NOW,
+        last_save=last,
+        first_recent=last - timedelta(seconds=span) if count else None,
+        recent_count=count,
+        attempts={GenerationAttemptState.RUNNING: 1},
+        submitted_since=None,
+        remaining=10,
+        stage=GenerationProgressStage.GENERATING,
+    )
+    assert activity and activity.last_save_seconds == age
+    assert activity.seconds_per_image == pace
+    assert activity.remaining_seconds == (pace * 10 if pace else None)
+    assert bool(activity.notice) == delayed
+
+
+@pytest.mark.parametrize("minutes", [2, 10, 30])
+def test_waiting_jobs_show_pickup_not_rendering(minutes: int) -> None:
+    activity = _generation_activity(
+        now=NOW,
+        last_save=None,
+        first_recent=None,
+        recent_count=0,
+        attempts={GenerationAttemptState.SUBMITTED: 3},
+        submitted_since=NOW - timedelta(minutes=minutes),
+        remaining=10,
+        stage=GenerationProgressStage.GPU_STARTING,
+    )
+    assert activity and activity.running == 0 and activity.submitted == 3
+    assert activity.remaining_seconds is None
+    assert bool(activity.notice) == (minutes >= 10)
+
+
+def test_first_image_delay_is_not_an_eta_or_a_failure() -> None:
+    activity = _generation_activity(
+        now=NOW,
+        last_save=None,
+        first_recent=None,
+        recent_count=0,
+        attempts={GenerationAttemptState.RUNNING: 1},
+        submitted_since=NOW - timedelta(minutes=11),
+        remaining=12,
+        stage=GenerationProgressStage.GENERATING,
+    )
+    assert activity and activity.notice and "first save" in activity.notice
+    assert activity.remaining_seconds is None and activity.seconds_per_image is None
+
+
+def test_saved_images_do_not_hide_a_retry_wait() -> None:
+    stage, error = _generation_progress_stage(
+        release=_release(),
+        state_counts={GenerationState.SUCCEEDED: 1, GenerationState.RETRY_WAIT: 1},
+        attempt_counts={},
+        generated_outputs=20,
+        expected_outputs=40,
+        scoring_run=None,
+        scoring_progress=None,
+        ranking_count=0,
+        ready_for_review=False,
+        failed_jobs=0,
+    )
+    assert error is None
+    assert stage.key == GenerationProgressStage.QUEUED
+    assert "retry" in stage.detail
 
 
 def test_generation_progress_tracks_scoring_then_opens_review() -> None:

@@ -137,7 +137,7 @@ COPY --from=pytorch-runtime-split /opt/pytorch-runtime-split/cuda/ /
 LABEL org.opencontainers.image.title="gen-automation-gpu-worker" \
       org.opencontainers.image.description="Ephemeral verified ComfyUI generation worker" \
       org.opencontainers.image.source="https://github.com/neuraln-cyber/gen-automation" \
-      org.opencontainers.image.comfyui.revision="700821e1364eaab0e8f21c538a2131719fec57bf" \
+      org.opencontainers.image.comfyui.revision="81ede5430d11d1b4020e8bf0d84fbf990896696e" \
       org.opencontainers.image.impact-pack.revision="429d0159ad429e64d2b3916e6e7be9c22d025c3c" \
       org.opencontainers.image.impact-subpack.revision="50c7b71a6a224734cc9b21963c6d1926816a97f1" \
       org.opencontainers.image.salad-queue-worker.revision="73d7a3c80a73f26339194e024cb47c8501c67f75" \
@@ -146,7 +146,7 @@ LABEL org.opencontainers.image.title="gen-automation-gpu-worker" \
       org.opencontainers.image.salad-queue-worker.imds-patch-sha256="916f22c8075481a2924aabc2f1d1b57d891681eb5bd10b6081487df7b57a336d"
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    COMFYUI_COMMIT=700821e1364eaab0e8f21c538a2131719fec57bf \
+    COMFYUI_COMMIT=81ede5430d11d1b4020e8bf0d84fbf990896696e \
     IMPACT_PACK_COMMIT=429d0159ad429e64d2b3916e6e7be9c22d025c3c \
     IMPACT_SUBPACK_COMMIT=50c7b71a6a224734cc9b21963c6d1926816a97f1 \
     VIRTUAL_ENV=/opt/worker-venv \

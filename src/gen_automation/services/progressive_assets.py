@@ -6,10 +6,12 @@ from uuid import UUID
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from gen_automation.db.models import Asset, GenerationJob, Release, ReleaseVersion
 from gen_automation.domain.enums import AssetKind, AssetState
 from gen_automation.services.generation_positions import (
+    QueueJob,
     generation_ordinal,
     generation_position,
     generation_queue_offsets,
@@ -136,7 +138,23 @@ async def list_available_raw_masters(
         raise ProgressiveAssetNotFoundError("release was not found")
 
     query = (
-        select(Asset, GenerationJob)
+        select(Asset)
+        .options(
+            load_only(
+                Asset.id,
+                Asset.generation_job_id,
+                Asset.available_at,
+                Asset.object_key,
+                Asset.sha256,
+                Asset.width,
+                Asset.height,
+                Asset.image_format,
+                Asset.byte_size,
+                Asset.output_index,
+                Asset.storage_backend,
+                Asset.storage_bucket,
+            )
+        )
         .join(GenerationJob, GenerationJob.id == Asset.generation_job_id)
         .where(
             Asset.release_id == release_id,
@@ -157,7 +175,7 @@ async def list_available_raw_masters(
             )
         )
     rows = list(
-        (await session.execute(query.order_by(Asset.available_at, Asset.id).limit(limit + 1))).all()
+        (await session.scalars(query.order_by(Asset.available_at, Asset.id).limit(limit + 1))).all()
     )
     has_more = len(rows) > limit
     page_rows = rows[:limit]
@@ -166,17 +184,29 @@ async def list_available_raw_masters(
             release_id=release_id, assets=(), next_cursor=cursor, has_more=False
         )
 
-    release_jobs = list(
-        (
-            await session.scalars(
-                select(GenerationJob).where(GenerationJob.release_version_id == release_version_id)
-            )
-        ).all()
+    # Avoid duplicating a potentially large signed job graph per image and loading
+    # every full job again just to compute offsets for one page.
+    positions = await session.execute(
+        select(
+            GenerationJob.id,
+            GenerationJob.expected_output_count,
+            GenerationJob.parameters["ordinal"],
+            GenerationJob.parameters["batch"],
+        ).where(GenerationJob.release_version_id == release_version_id)
     )
-    queue_offsets = generation_queue_offsets(release_jobs)
+    jobs = {
+        key: QueueJob(key, count, {"ordinal": ordinal, "batch": batch})
+        for key, count, ordinal, batch in positions
+    }
+    queue_offsets = generation_queue_offsets(jobs.values())
     assets: list[AvailableRawMaster] = []
     last_cursor = decoded_cursor
-    for asset, job in page_rows:
+    for asset in page_rows:
+        job = jobs.get(asset.generation_job_id)
+        if job is None:
+            raise ProgressiveAssetIntegrityError(
+                "an available raw master does not belong to the current generation queue"
+            )
         available_at = asset.available_at
         if (
             available_at is None

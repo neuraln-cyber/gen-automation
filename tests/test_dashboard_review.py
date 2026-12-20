@@ -1004,6 +1004,8 @@ def test_review_dashboard_exposes_progressive_bulk_controls(tmp_path: Path) -> N
     assert "Add to X" in page.text
     assert "Remove from X" in page.text
     assert "data-review-asset" in page.text
+    assert "data-review-batch" in page.text
+    assert page.text.count("data-batch-name=") == len(context.asset_ids)
     assert 'data-x-selected-count="0"' in page.text
     assert 'data-x-capacity="4"' in page.text
     assert "data-bulk-selection-status" in page.text
