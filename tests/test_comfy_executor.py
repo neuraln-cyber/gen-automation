@@ -392,7 +392,10 @@ class _FakeClock:
         self.current += seconds
 
 
-def test_stable_renders_reduce_handoff_delay_and_back_off_when_pace_changes() -> None:
+@pytest.mark.parametrize("pace", [(9, 9, 9, 9, 18, 9), (60, 62, 63, 62, 80, 62)])
+def test_stable_renders_reduce_handoff_delay_and_back_off_when_pace_changes(
+    pace: tuple[int, ...],
+) -> None:
     clock = _FakeClock()
     handler, calls = _success_handler()
     ready_at = 0.0
@@ -408,8 +411,8 @@ def test_stable_renders_reduce_handoff_delay_and_back_off_when_pace_changes() ->
         sleep=clock.sleep,
     ) as executor:
         delays = []
-        for duration in (9.08, 9.08, 9.08, 9.08, 18.08, 9.08):
-            ready_at = clock.current + duration
+        for duration in pace:
+            ready_at = clock.current + duration + 0.08
             executor.execute(_workflow())
             delays.append(clock.current - ready_at)
     assert delays[:3] == pytest.approx([0.42] * 3)

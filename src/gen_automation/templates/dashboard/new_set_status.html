@@ -17,6 +17,10 @@
         </p>
       </div>
       <div class="generation-page-actions">
+        {% if can_manage_generation and release.stop_settled and release.planned_outputs > release.images.generated %}
+          <button type="button" class="secondary-button" data-continue="{{ release.release_id }}"
+            data-count="{{ release.planned_outputs - release.images.generated }}">Generate only missing {{ release.planned_outputs - release.images.generated }}</button>
+        {% endif %}
         {% if experiment_mode %}
           <a class="primary-button" href="/dashboard/experiments/new">Queue next test</a>
         {% endif %}

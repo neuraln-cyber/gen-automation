@@ -332,6 +332,24 @@ class OutboxEvent(UuidPrimaryKeyMixin, Base):
     last_error_detail: Mapped[str | None] = mapped_column(Text)
 
 
+class StudioLane(Base):
+    """Overrides for future dispatch only. A new release version starts unmodified."""
+
+    __tablename__ = "studio_lanes"
+    version_id: Mapped[UUID] = mapped_column(ForeignKey("release_versions.id"), primary_key=True)
+    paused: Mapped[bool] = mapped_column(default=False)
+    position: Mapped[int] = mapped_column(default=0)
+
+
+class StudioItem(UuidPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "studio_items"
+    __table_args__ = (UniqueConstraint("user_id", "kind", "name"),)
+    user_id: Mapped[UUID] = mapped_column()
+    kind: Mapped[str] = mapped_column(String(24))
+    name: Mapped[str] = mapped_column(String(100))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE)
+
+
 class GenerationJob(UuidPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "generation_jobs"
     __table_args__ = (
@@ -844,6 +862,7 @@ class SaladDeployment(UuidPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     provider_status: Mapped[str | None] = mapped_column(String(100))
+    studio_observation: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE)
     last_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reconcile_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     unknown_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

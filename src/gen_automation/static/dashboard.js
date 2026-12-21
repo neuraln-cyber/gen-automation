@@ -600,7 +600,9 @@
     const seen = new Set();
     const missing = [];
     const selections = [];
-    requested.slice(0, 8).forEach((item, index) => {
+    const capacity = form.querySelectorAll("[data-lora-native-slot]").length;
+    if (requested.length > capacity) missing.push("Too many LoRAs for the selected model.");
+    requested.slice(0, capacity).forEach((item, index) => {
       if (!item || typeof item !== "object") {
         missing.push(`LoRA ${index + 1} has invalid saved data.`);
         return;
@@ -2984,6 +2986,31 @@
         || !(loadButton instanceof HTMLButtonElement)
         || !(deleteButton instanceof HTMLButtonElement)) return;
 
+    form.addEventListener("studio:read", ({detail}) => {
+      detail.profile = collectAutomationProfile(form);
+      detail.batches = collectAutomationPresetBatchPlan(form);
+    });
+    form.addEventListener("studio:apply", ({detail}) => {
+      const p = detail.profile;
+      const batches = normalizeAutomationPresetBatchPlan(detail.batches);
+      if (!batches || !p?.fields || !Array.isArray(p.loras)) return;
+      const exact = (name, attr, sha, id) => !id ||
+        Array.from(namedControl(form, name)?.options || []).some(opt =>
+          opt.value === id && (!sha || opt.dataset[attr] === sha));
+      if (!exact("checkpoint_id","checkpointSha256",p.matches?.checkpoint_sha256,p.fields.checkpoint_id) ||
+          !exact("workflow_id","workflowSha256",p.matches?.workflow_sha256,p.fields.workflow_id) ||
+          p.loras.some(l => !Array.from(form.querySelectorAll("[data-lora-option]")).some(opt =>
+            opt.dataset.loraId === l.approval_id && (!l.sha256 || opt.dataset.loraSha256 === l.sha256)))) {
+        detail.warning = "Exact model or LoRA not available. No changes applied.";
+        return;
+      }
+      const result = applyAutomationProfile(form, p);
+      if (!result.applied) return;
+      const replacement = {batch_plan:batches,replaced:false};
+      form.dispatchEvent(new CustomEvent("gen-automation:replace-batch-plan", {detail:replacement}));
+      detail.ok = replacement.replaced;
+      detail.warning = result.missing.join(" ");
+    });
     let presets = readStoredAutomationPresets();
     const setStatus = (message, tone = "") => {
       if (!(status instanceof HTMLElement)) return;
@@ -4736,6 +4763,7 @@
       retryCount: 0,
       snapshot,
     };
+    document.dispatchEvent(new CustomEvent("studio:decide", {detail:{assetId, previous:snapshot.decision, decision, annotated: Boolean(snapshot.reason || snapshot.note || anatomyRequested || reason || command.note)}}));
     applyReviewCardDecision(card, decision, reason);
     setReviewCardPending(assetId, 1);
     state.queue.push(command);

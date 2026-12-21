@@ -2499,6 +2499,12 @@ async def _refresh_billing_observation(
         _as_utc(billing_observation_clock()),
     )
     instances = page.instances
+    if deployment.purpose == "image" and deployment.is_current:
+        from gen_automation.services.studio import observe_worker
+
+        deployment.studio_observation = observe_worker(
+            deployment.studio_observation, instances, received_at
+        )
     running = tuple(
         instance
         for instance in instances

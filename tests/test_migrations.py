@@ -160,7 +160,7 @@ def test_fresh_schema_revision_is_the_migration_head() -> None:
     assert txt2img_family_revision is not None
     assert txt2img_family_revision.down_revision == "20260812_0037"
     assert review_target_revision.down_revision == "20260818_0038"
-    assert scripts.get_current_head() == "20261111_0044"
+    assert scripts.get_current_head() == "20261221_0045"
 
 
 def test_hq_video_profile_migration_replaces_dimension_constraint(monkeypatch) -> None:
@@ -555,6 +555,8 @@ def test_foundation_migration_round_trip(
 
     engine = create_engine(f"sqlite:///{database_path.as_posix()}")
     expected_tables = {
+        "studio_items",
+        "studio_lanes",
         "alembic_version",
         "admin_enrollments",
         "admin_sessions",

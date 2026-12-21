@@ -31,6 +31,7 @@ from gen_automation.api.routes.i2v_dashboard import router as i2v_dashboard_rout
 from gen_automation.api.routes.lora_dashboard import router as lora_dashboard_router
 from gen_automation.api.routes.new_set_dashboard import router as new_set_dashboard_router
 from gen_automation.api.routes.salad_webhooks import router as salad_webhook_router
+from gen_automation.api.routes.studio import router as studio_router
 from gen_automation.api.routes.wildcard_dashboard import (
     router as wildcard_dashboard_router,
 )
@@ -479,6 +480,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(batch_watermark_dashboard_router)
     application.include_router(delivery_dashboard_router)
     application.include_router(new_set_dashboard_router)
+    application.include_router(studio_router)
     application.include_router(experiment_dashboard_router)
     application.include_router(i2v_dashboard_router)
     application.include_router(lora_dashboard_router)

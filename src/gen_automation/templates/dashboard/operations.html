@@ -1,0 +1,31 @@
+{% extends "dashboard/base.html" %}
+{% block content %}
+<header class="studio-heading">
+  <div><p class="page-kicker">Studio</p><h1>Operations</h1></div>
+  <a class="primary-button" href="/dashboard/new-set">＋ New set</a>
+</header>
+<section data-ops data-token="{{ csrf_token }}">
+  <nav class="ops-bar" aria-label="Operations">
+    {% for key,label in [('queue','Image queue'),('statistics','Performance'),('favorites','Favorites'),('transfers','Exports'),('videos','Video library')] %}
+    <button class="filter-chip" data-view="{{ key }}" aria-pressed="false">{{ label }}</button>
+    {% endfor %}
+    <button class="secondary-button" data-refresh>Refresh</button>
+  </nav>
+  <p role="status" data-notice></p>
+  <div data-video-tools hidden>
+    <form class="ops-bar">
+      <label>From<input type="date" name="start"></label>
+      <label>Through<input type="date" name="end"></label>
+      <label>Prompt contains<input name="search" maxlength="100" type="search"></label>
+      <button class="primary-button">Search</button>
+    </form>
+    <div class="ops-bar">
+      <button data-all class="secondary-button">Select page</button>
+      <button data-download class="primary-button">Download selected</button>
+      <button data-prev class="secondary-button">Previous</button><button data-next class="secondary-button">Next</button>
+    </div>
+    <p class="muted">Dates use local time. Allow multiple downloads in your browser when prompted.</p>
+  </div>
+  <div data-pane aria-busy="true">Loading…</div>
+</section>
+{% endblock %}

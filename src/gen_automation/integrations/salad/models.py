@@ -110,6 +110,7 @@ class SaladContainerGroupInstance:
     version: int
     ready: bool | None = None
     started: bool | None = None
+    pulling_progress: float | None = None
 
 
 @dataclass(frozen=True)
@@ -335,6 +336,7 @@ def parse_container_group_instance(data: JSONObject) -> SaladContainerGroupInsta
         raise ValueError(
             "container group instance.state is not a documented Salad instance state"
         ) from error
+    fraction = data.get("pulling_progress")
     return SaladContainerGroupInstance(
         id=_required_str(data, "id", context),
         machine_id=_required_str(data, "machine_id", context),
@@ -343,6 +345,13 @@ def parse_container_group_instance(data: JSONObject) -> SaladContainerGroupInsta
         version=_required_int(data, "version", context),
         ready=_optional_bool(data, "ready", context),
         started=_optional_bool(data, "started", context),
+        pulling_progress=(
+            float(fraction)
+            if isinstance(fraction, (float, int))
+            and not isinstance(fraction, bool)
+            and 0 <= fraction <= 1
+            else None
+        ),
     )
 
 

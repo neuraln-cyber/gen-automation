@@ -1,0 +1,24 @@
+.ops-bar,.ops-row {display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin-block:.85rem}
+.ops-row {padding:1rem 1.15rem;border:1px solid #ffffff1f;border-radius:14px;background:#1a1b29;justify-content:space-between}
+.ops-row[draggable=true]{cursor:grab}
+.ops-row[draggable=true]:hover {border-color:#8780dc}
+.ops-row .ops-bar{margin:0}
+.ops-bar [aria-pressed=true]{background:#c6beff;color:#18182a}
+.ops-highlight{background:linear-gradient(112deg,#302851,#182637);border-color:#9885ff66}
+.ops-box{display:grid;gap:.25rem;overflow-wrap:anywhere;min-width:0}
+.ops-box:first-child{flex:2;min-width:12rem}
+.ops-box small{font-size:.84rem;color:#c3bddc}
+.ops-row a {color:#d8d1ff;font-weight:650;overflow-wrap:anywhere}
+.ops-row input[type=checkbox]{width:1.2rem;height:1.2rem}
+.ops-bar label {display:grid;gap:.35rem}
+.ops-bar button,.ops-row button {min-height:36px}
+.ops-shelf {border-block:1px solid #ffffff20;padding:1rem 0;margin-block:1rem}
+.ops-shelf summary{cursor:pointer;font-weight:650}
+.ops-shelf :is(input,textarea,select){min-width:8rem;flex:1}
+.ops-shelf output {overflow-wrap:anywhere}
+.ops-compare {width:min(96vw,1500px);background:#121322;color:#fff;border:1px solid #ffffff40;border-radius:1rem}
+.ops-compare::backdrop {background:#080912df}
+.ops-compare .ops-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.ops-compare .ops-box{min-width:0}
+.ops-compare img{width:100%;height:72vh;object-fit:contain}
+@media(max-width:650px){.ops-row{padding:.75rem}.ops-box{flex:1 1 43%}.ops-compare img{height:50vh}}

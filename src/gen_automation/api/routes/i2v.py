@@ -865,7 +865,7 @@ async def download_output(
     outputs = await list_recent_i2v_outputs(
         session,
         actor_user_id=principal.user_id,
-        limit=None,
+        output_id=output_id,
     )
     output = next((item for item in outputs if item.output_id == output_id), None)
     if output is None:

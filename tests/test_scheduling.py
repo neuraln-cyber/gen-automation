@@ -255,6 +255,41 @@ async def test_prompt_only_dispatch_still_requires_model_and_workflow(
         assert result.dispatched == ()
 
 
+async def test_studio_pause_drains_and_resumes(scheduling_context: SchedulingContext) -> None:
+    from gen_automation.services import studio
+    from gen_automation.services.scheduling import has_dispatchable_generation_job
+
+    ctx = scheduling_context
+    async with ctx.database.sessions() as s:
+
+        async def dispatch():
+            return await dispatch_generation_jobs(
+                s,
+                salad_deployment_id=ctx.deployment_id,
+                gpu_allocation_enabled=True,
+                max_inflight=2,
+                now=NOW,
+            )
+
+        initial = await studio.live(s)
+        version = UUID(initial["rows"][0]["version"])
+        actor = uuid4()
+        await studio.edit_queue(s, actor, version, "pause", initial["revision"], [])
+        assert not await has_dispatchable_generation_job(s, scheduled_at=NOW)
+        assert not (await dispatch()).dispatched
+        with pytest.raises(studio.QueueChangedError):
+            await studio.edit_queue(s, actor, version, "resume", initial["revision"], [])
+        paused = await studio.live(s)
+        await studio.edit_queue(s, actor, version, "resume", paused["revision"], [])
+        assert len((await dispatch()).dispatched) == 2
+        current = await studio.live(s)
+        assert current["rows"][0]["flight"] == 2
+        assert (await studio.statistics(s))[0]["saved"] == 0
+        await studio.edit_queue(s, actor, version, "pause", current["revision"], [])
+        assert (await studio.live(s))["rows"][0]["flight"] == 2
+        assert await s.scalar(select(func.count()).select_from(GenerationAttempt)) == 2
+
+
 async def test_dispatch_prepares_stable_outbox_work_up_to_capacity(
     scheduling_context: SchedulingContext,
 ) -> None:
