@@ -1,0 +1,161 @@
+diff --git a/internal/workers/idle_pickup_test.go b/internal/workers/idle_pickup_test.go
+new file mode 100644
+index 0000000..0b3b0c2
+--- /dev/null
++++ b/internal/workers/idle_pickup_test.go
+@@ -0,0 +1,110 @@
++package workers
++
++import (
++	"context"
++	"errors"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	queues_api "github.com/saladtechnologies/salad-cloud-job-queue-worker/internal/apis/queues"
++	"google.golang.org/grpc"
++	"google.golang.org/protobuf/types/known/emptypb"
++)
++
++type heartbeatOnlyQueue struct {
++	queues_api.UnimplementedJobQueueWorkerServiceServer
++	calls atomic.Int32
++	first chan struct{}
++}
++
++func (s *heartbeatOnlyQueue) AcceptJobs(r *queues_api.AcceptJobsRequest, stream grpc.ServerStreamingServer[queues_api.AcceptJobsResponse]) error {
++	if s.calls.Add(1) == 1 {
++		close(s.first)
++		ticker := time.NewTicker(5 * time.Millisecond)
++		defer ticker.Stop()
++		for {
++			select {
++			case <-stream.Context().Done():
++				return stream.Context().Err()
++			case <-ticker.C:
++				if err := stream.Send(&queues_api.AcceptJobsResponse{
++					Message: &queues_api.AcceptJobsResponse_Heartbeat{Heartbeat: &emptypb.Empty{}},
++				}); err != nil {
++					return err
++				}
++			}
++		}
++	}
++	if r.CurrentJobId != "" {
++		return errors.New("finished job still attached")
++	}
++	if err := stream.Send(&queues_api.AcceptJobsResponse{
++		Message: &queues_api.AcceptJobsResponse_Job{Job: &queues_api.Job{JobId: "next"}},
++	}); err != nil {
++		return err
++	}
++	<-stream.Context().Done()
++	return stream.Context().Err()
++}
++
++func TestIdleHeartbeatsRecoverOnlyAfterJobFinishes(t *testing.T) {
++	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		w.Header().Set("Content-Type", "application/json")
++		_, _ = w.Write([]byte(`{"jwt":"test-token"}`))
++	}))
++	defer metadata.Close()
++	listener, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	server := grpc.NewServer()
++	service := &heartbeatOnlyQueue{first: make(chan struct{})}
++	queues_api.RegisterJobQueueWorkerServiceServer(server, service)
++	go func() { _ = server.Serve(listener) }()
++	defer server.Stop()
++	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
++	defer cancel()
++	conn, err := newQueueConnection(ctx, listener.Addr().String(), false, "test")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer conn.Close()
++	current := &atomic.Pointer[queues_api.Job]{}
++	active := &queues_api.Job{JobId: "rendering"}
++	current.Store(active)
++	poller := newJobPoller(newMetadataClient(metadata.URL), conn, current)
++	done := make(chan error, 1)
++	const limit = 50 * time.Millisecond
++	go func() { done <- poller.pollWithIdleLimit(ctx, limit) }()
++	select {
++	case <-service.first:
++	case <-ctx.Done():
++		t.Fatal("no initial connection")
++	}
++	time.Sleep(3 * limit)
++	if service.calls.Load() != 1 || current.Load() != active {
++		t.Fatal("rotated listener or changed job while rendering")
++	}
++	current.Store(nil)
++	select {
++	case job := <-poller.next():
++		if job.JobId != "next" || service.calls.Load() != 2 {
++			t.Fatal("expected one new stream and the original next job")
++		}
++	case <-ctx.Done():
++		t.Fatal("heartbeats kept the listener wedged after completion")
++	}
++	cancel()
++	select {
++	case err := <-done:
++		if !errors.Is(err, context.Canceled) {
++			t.Fatal(err)
++		}
++	case <-time.After(time.Second):
++		t.Fatal("listener ignored shutdown")
++	}
++}
+diff --git a/internal/workers/workers.go b/internal/workers/workers.go
+index 89a85ff..e0d2193 100644
+--- a/internal/workers/workers.go
++++ b/internal/workers/workers.go
+@@ -326,6 +326,10 @@ func (p *jobPoller) next() <-chan *queues_api.Job {
+ //
+ // This function will block until the context is canceled or an error occurs.
+ func (p *jobPoller) poll(ctx context.Context) error {
++	return p.pollWithIdleLimit(ctx, 2*time.Minute)
++}
++
++func (p *jobPoller) pollWithIdleLimit(ctx context.Context, idleLimit time.Duration) error {
+ 	logger := log.FromContext(ctx)
+ 	bo := backoff.New(1*time.Minute, 1*time.Second)
+ 	for {
+@@ -377,6 +381,7 @@ func (p *jobPoller) poll(ctx context.Context) error {
+ 				cancelStream()
+ 				return errJobNotFound
+ 			case codes.OK:
++				var idleSince time.Time
+ 			ReceiveLoop:
+ 				for {
+ 					receiveStream := stream
+@@ -406,9 +411,19 @@ func (p *jobPoller) poll(ctx context.Context) error {
+ 					if err == nil {
+ 						switch msg := resp.Message.(type) {
+ 						case *queues_api.AcceptJobsResponse_Heartbeat:
+-							// TODO: Reset the watchdog timer.
+-							logger.Debug("received heartbeat")
++							// Heartbeats prove transport liveness, not job delivery.
++							// Rotate only between receives, never while a job is
++							// being handled or handed to the executor.
++							if p.currentJob.Load() != nil {
++								idleSince = time.Time{}
++							} else if idleSince.IsZero() {
++								idleSince = time.Now()
++							} else if time.Since(idleSince) >= idleLimit {
++								logger.Info("renewing idle assignment stream")
++								break ReceiveLoop
++							}
+ 						case *queues_api.AcceptJobsResponse_Job:
++							idleSince = time.Time{}
+ 							logger.Info("received job", "job", msg.Job)
+ 							select {
+ 							case <-ctx.Done():

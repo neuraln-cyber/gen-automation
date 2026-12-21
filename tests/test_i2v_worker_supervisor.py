@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import sys
@@ -335,12 +336,25 @@ def test_video_image_reuses_the_hardened_image_queue_consumer() -> None:
     root = Path(__file__).resolve().parents[1]
     image = (root / "Dockerfile.worker").read_text(encoding="utf-8")
     video = (root / "Dockerfile.i2v-worker").read_text(encoding="utf-8")
-    # Only the interpreter-specific media lock may differ prior to the CUDA
-    # stages. The entire Go queue-consumer builder must remain byte-identical.
+    # Keep the entire hardened builder identical apart from the interpreter
+    # lock and the exact, digest-checked image-only listener extension.
     video_prefix = video.split("FROM pytorch/", 1)[0]
     image_prefix = image.split("FROM pytorch/", 1)[0]
     assert video_prefix.count("COPY media-runtime/linux-cp311.explicit") == 1
     assert image_prefix.count("COPY media-runtime/linux-cp312.explicit") == 1
+    pickup = root / "patches/salad-queue-worker/idle-pickup.patch"
+    digest = hashlib.sha256(pickup.read_bytes()).hexdigest()
+    extra = (
+        "COPY patches/salad-queue-worker/idle-pickup.patch /tmp/idle-pickup.patch\n"
+        f'RUN echo "{digest}  /tmp/idle-pickup.patch" | sha256sum -c - \\\n'
+        "    && git apply --check /tmp/idle-pickup.patch \\\n"
+        "    && git apply /tmp/idle-pickup.patch \\\n"
+        "    && git diff --check\n\n"
+    )
+    assert image_prefix.count(extra) == 1
+    assert 'idle-patch-sha256="' + digest + '"' in image
+    assert "idle-pickup" not in video
+    image_prefix = image_prefix.replace(extra, "", 1)
     assert (
         video_prefix.replace(
             "COPY media-runtime/linux-cp311.explicit", "COPY media-runtime/linux-cp312.explicit"
