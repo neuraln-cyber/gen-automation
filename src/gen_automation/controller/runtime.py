@@ -1339,7 +1339,17 @@ class ControllerWorkloads:
                         now=now,
                         billing_observation_clock=lambda: datetime.now(UTC),
                     )
+                from gen_automation.services.studio import slow_pull
+                from gen_automation.services.studio_rescue import rescue_pull
+
+                candidate = (
+                    self.settings.gpu_allocation_enabled
+                    and deployment.purpose == "image"
+                    and slow_pull(deployment.studio_observation or {}, datetime.now(UTC))
+                )
                 await session.commit()
+                if candidate and self.salad_client is not None:
+                    await rescue_pull(session, self.salad_client, selected_id)
                 return True
 
         try:

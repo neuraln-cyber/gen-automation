@@ -182,12 +182,14 @@ def model_roots(tmp_path: Path) -> tuple[Path, Path]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("large_lora", [False, True])
 async def test_streams_verifies_and_atomically_materializes_in_deterministic_order(
     model_roots: tuple[Path, Path],
+    large_lora: bool,
 ) -> None:
     checkpoint_root, lora_root = model_roots
     checkpoint_content = _safetensors(body=b"\x01\x02\x03\x04")
-    lora_content = _safetensors(body=b"\x05\x06")
+    lora_content = _safetensors(body=b"\x05\x06" * (30 if large_lora else 1))
     checkpoint = _artifact(checkpoint_content)
     lora = _artifact(
         lora_content,
@@ -213,7 +215,8 @@ async def test_streams_verifies_and_atomically_materializes_in_deterministic_ord
         lora_root=lora_root.resolve(),
     )
 
-    assert downloader.calls == ["illustrious-xl", "cinematic-style"]
+    expected = ["illustrious-xl", "cinematic-style"]
+    assert downloader.calls == (expected[::-1] if large_lora else expected)
     assert (checkpoint_root / checkpoint.target_filename).read_bytes() == checkpoint_content
     assert (lora_root / lora.target_filename).read_bytes() == lora_content
     assert result.version == "v1"

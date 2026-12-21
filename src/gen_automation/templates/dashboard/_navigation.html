@@ -18,6 +18,7 @@
     {{ link("/animations", "Animate", "M3 5h12v14H3z M15 10l6-4v12l-6-4", path.startswith("/dashboard/animations")) }}
     <span>Tools</span>
     {% if principal.role.value in ["owner", "admin"] %}
+      {{ link("/studio", "Operations", "M3 5h18M3 12h10M3 19h8M17 11l5 4-5 4z", path.startswith("/dashboard/studio")) }}
       {{ link("/loras", "LoRAs", "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5M2 17l10 5 10-5", path.startswith("/dashboard/loras")) }}
     {% endif %}
     {{ link("/wildcards", "Wildcards", "M4 5h3c5 0 5 14 10 14h4m-3-3 3 3-3 3M4 19h3l3-4m4-6 3-4h4m-3-3 3 3-3 3", path.startswith("/dashboard/wildcards")) }}

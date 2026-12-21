@@ -685,9 +685,12 @@ async def bootstrap_artifacts(
                 destination=destination,
             )
 
+    # Schedule large files early; preserve the signed manifest order in the result.
+    # Only the queue order changes: same requests, semaphore and verification.
+    transfer_order = sorted(prepared, key=lambda entry: -entry[0].exact_size_bytes)
     downloads = [
         asyncio.create_task(download_missing(artifact, root, destination))
-        for artifact, root, destination, adopted in prepared
+        for artifact, root, destination, adopted in transfer_order
         if not adopted
     ]
     try:

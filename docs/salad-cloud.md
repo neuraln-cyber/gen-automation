@@ -272,6 +272,17 @@ bootstrap and managed-child startup, the same listening server hands requests to
 the real worker application without a port-close/rebind race. `GET /ready` then
 returns success only when the loopback ComfyUI executor is ready.
 
+### Image queue listener recovery
+
+A ready instance is not proof of pickup. Check the actual provider job events
+and saved output counts. The existing two-minute silence watchdog handles a
+stream that stops responding. An image-only extension also handles a stream
+that continues to send heartbeats but no assignments: after two minutes of
+observed idle heartbeats the listener reopens its assignment stream on the
+next heartbeat. The clock resets on job delivery or a busy heartbeat. This
+does not restart ComfyUI, reallocate a replica or resubmit a job. It cannot
+repair provider capacity, expired credentials or a stalled active render.
+
 ### Identity-token recovery
 
 The pinned queue SDK defaults to a 10-second HTTP timeout and returns transport

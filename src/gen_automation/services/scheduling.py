@@ -16,6 +16,7 @@ from gen_automation.db.models import (
     Release,
     ReleaseVersion,
     SaladDeployment,
+    StudioLane,
 )
 from gen_automation.domain.enums import (
     ComplianceResult,
@@ -119,6 +120,11 @@ async def has_dispatchable_generation_job(
         .join(Release, Release.id == ReleaseVersion.release_id)
         .where(
             GenerationJob.provider == "salad",
+            ~exists(
+                select(StudioLane.version_id).where(
+                    StudioLane.version_id == ReleaseVersion.id, StudioLane.paused.is_(True)
+                )
+            ),
             GenerationJob.attempt_count < GenerationJob.max_attempts,
             or_(
                 GenerationJob.state == GenerationState.QUEUED,
@@ -391,6 +397,11 @@ async def dispatch_generation_jobs(
                 .join(Release, Release.id == ReleaseVersion.release_id)
                 .where(
                     GenerationJob.provider == "salad",
+                    ~exists(
+                        select(StudioLane.version_id).where(
+                            StudioLane.version_id == ReleaseVersion.id, StudioLane.paused.is_(True)
+                        )
+                    ),
                     GenerationJob.attempt_count < GenerationJob.max_attempts,
                     or_(
                         GenerationJob.state == GenerationState.QUEUED,
@@ -415,6 +426,12 @@ async def dispatch_generation_jobs(
                     _has_required_checks(),
                 )
                 .order_by(
+                    func.coalesce(
+                        select(StudioLane.position)
+                        .where(StudioLane.version_id == ReleaseVersion.id)
+                        .scalar_subquery(),
+                        0,
+                    ),
                     GenerationJob.priority,
                     GenerationJob.created_at,
                     GenerationJob.parameters["ordinal"].as_integer(),

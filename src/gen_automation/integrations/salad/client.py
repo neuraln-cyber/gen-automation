@@ -1,7 +1,7 @@
 import html
 import re
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import NoReturn
 from urllib.parse import quote
@@ -462,6 +462,71 @@ class SaladClient:
             expected_status=200,
         )
         return _parse_model(data, parse_container_group)
+
+    async def image_activity(self, name: str) -> str:
+        """On-demand group signal, never a job result or a restart criterion."""
+        if not all(re.fullmatch(r"[a-zA-Z0-9_-]+", v) for v in (self.project, name)):
+            raise SaladProtocolError("Unsupported group name")
+        probe = await self._request(
+            "GET", f"{self._project_path}/containers/{name}/instances", expected_status=200
+        )
+        end = parsedate_to_datetime(probe.headers.get("date", ""))
+        if not end or end.tzinfo is None:
+            raise SaladProtocolError("Unknown provider time")
+        start = end - timedelta(minutes=3)
+        logs = await self._request_json(
+            "POST",
+            f"{self._organization_path}/log-entries",
+            expected_status=200,
+            content_type="application/json",
+            json_body={
+                "start_time": start.isoformat().replace("+00:00", "Z"),
+                "end_time": end.isoformat().replace("+00:00", "Z"),
+                "page_size": 40,
+                "sort_order": "desc",
+                "query": (
+                    'resource.type = "container" and '
+                    f'resource.labels.project_name = "{self.project}" and '
+                    f'resource.labels.container_group_name = "{name}"'
+                ),
+            },
+        )
+        rows = logs.get("items")
+        if not isinstance(rows, list):
+            raise SaladProtocolError("Activity unavailable")
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("time"), str):
+                continue
+            timestamp = datetime.fromisoformat(str(row["time"]))
+            if not timestamp.tzinfo or not start <= timestamp <= end:
+                continue
+            age = int((end - timestamp).total_seconds())
+            text = str(row.get("text_log") or row.get("json_log") or "")[:4096].lower()
+            sample = re.search(r"\d{1,3}%\|[^|]*\|\s*(\d{1,4})/(\d{1,4})\s*\[", text)
+            if sample and 0 <= int(sample[1]) <= int(sample[2]) and int(sample[2]) > 0:
+                return f"Sampling step {int(sample[1])} / {int(sample[2])} · {age}s ago"
+            for marker, label in (
+                ("prompt executed", "ComfyUI finished a render"),
+                (
+                    "startup progress: stage=model_bootstrap status=started",
+                    "Model verification started",
+                ),
+                ("gpu worker startup failed:", "Startup failed"),
+                ("job stream heartbeat timed out", "Assignment stream timeout"),
+                ("out of memory", "Memory error"),
+            ):
+                if marker in text:
+                    return f"{label} · {age}s ago"
+        return "No recent sampling or startup signal. Check saved images for progress."
+
+    async def reallocate_image_instance(self, name: str, instance_id: str) -> None:
+        group = _path_segment(name, "container group name")
+        instance = _path_segment(instance_id, "instance id")
+        await self._request(
+            "POST",
+            f"{self._project_path}/containers/{group}/instances/{instance}/reallocate",
+            expected_status=202,
+        )
 
     async def list_container_groups(self) -> SaladContainerGroupPage:
         data = await self._request_json(

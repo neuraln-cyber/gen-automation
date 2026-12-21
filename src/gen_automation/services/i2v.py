@@ -785,8 +785,11 @@ async def list_recent_i2v_outputs(
     *,
     actor_user_id: UUID | None = None,
     limit: int | None = None,
+    output_id: UUID | None = None,
 ) -> tuple[I2VOutputSnapshot, ...]:
     statement = select(I2VOutput).join(I2VJob, I2VJob.id == I2VOutput.job_id)
+    if output_id is not None:
+        statement = statement.where(I2VOutput.id == output_id)
     if actor_user_id is not None:
         statement = statement.where(I2VJob.created_by_user_id == actor_user_id)
     statement = statement.order_by(I2VOutput.created_at.desc(), I2VOutput.id.desc())

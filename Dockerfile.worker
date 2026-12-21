@@ -54,6 +54,12 @@ RUN printf '%s  %s\n' \
     && git apply /tmp/security-dependencies.patch \
     && git diff --check
 
+COPY patches/salad-queue-worker/idle-pickup.patch /tmp/idle-pickup.patch
+RUN echo "dd1b4ec35ea9d81e6105a6df7fad15afafc8903f30a95cda86013b35667bf88f  /tmp/idle-pickup.patch" | sha256sum -c - \
+    && git apply --check /tmp/idle-pickup.patch \
+    && git apply /tmp/idle-pickup.patch \
+    && git diff --check
+
 RUN go mod download \
     && go mod verify \
     && go test -mod=readonly ./cmd/salad-http-job-queue-worker ./internal/workers \
@@ -143,7 +149,8 @@ LABEL org.opencontainers.image.title="gen-automation-gpu-worker" \
       org.opencontainers.image.salad-queue-worker.revision="73d7a3c80a73f26339194e024cb47c8501c67f75" \
       org.opencontainers.image.salad-queue-worker.patch-sha256="a25fa6ca196554eb1e4b6acaabfb22730db69515d07a8e82585015df4213c0ae" \
       org.opencontainers.image.salad-queue-worker.heartbeat-patch-sha256="51d604da546aa076073d971b6839998d3582e34f5f52af64faf4c7c6e8f6f23a" \
-      org.opencontainers.image.salad-queue-worker.imds-patch-sha256="916f22c8075481a2924aabc2f1d1b57d891681eb5bd10b6081487df7b57a336d"
+      org.opencontainers.image.salad-queue-worker.imds-patch-sha256="916f22c8075481a2924aabc2f1d1b57d891681eb5bd10b6081487df7b57a336d" \
+      org.opencontainers.image.salad-queue-worker.idle-patch-sha256="dd1b4ec35ea9d81e6105a6df7fad15afafc8903f30a95cda86013b35667bf88f"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     COMFYUI_COMMIT=81ede5430d11d1b4020e8bf0d84fbf990896696e \

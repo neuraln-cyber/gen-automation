@@ -309,6 +309,31 @@ async def test_queue_and_container_group_mutations_use_documented_methods() -> N
 
 
 @pytest.mark.asyncio
+async def test_activity_limits_to_recent_numeric_signals() -> None:
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET":
+            return httpx2.Response(
+                200, headers={"Date": "Mon, 21 Dec 2026 10:11:12 GMT"}, json={"instances": []}
+            )
+        assert request.url.path.endswith("/log-entries")
+        return httpx2.Response(
+            200,
+            json={
+                "items": [
+                    {"time": "2026-12-21T09:00:00Z", "text_log": "startup failed: stale"},
+                    {
+                        "time": "2026-12-21T10:11:10Z",
+                        "text_log": "private payload 20%|xx| 4/20 [00:01]",
+                    },
+                ]
+            },
+        )
+
+    async with mocked_salad_client(handler) as client:
+        assert await client.image_activity("image-worker") == "Sampling step 4 / 20 · 2s ago"
+
+
+@pytest.mark.asyncio
 async def test_list_container_instances_accepts_minimal_documented_payload() -> None:
     async def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.method == "GET"

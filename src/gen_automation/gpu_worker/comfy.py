@@ -321,13 +321,17 @@ class ComfyExecutor:
         # faster near a stable finish time, and only on the local Comfy socket.
         # No provider traffic, earlier timeout, parallel prompt or resubmission.
         predicted = None
+        window = 0.8
         if (
             len(self._durations) == 3
             and self._poll_interval_seconds == DEFAULT_POLL_INTERVAL_SECONDS
         ):
             fastest, typical, slowest = sorted(self._durations)
-            if fastest >= 2 and slowest - fastest <= 1:
+            # Long renders naturally vary by more than one second. Bound faster
+            # local polling to a short window; never alter the job or timeout.
+            if fastest >= 2 and slowest - fastest <= max(1.0, min(4.0, typical * 0.08)):
                 predicted = started + typical
+                window = min(2.5, max(window, slowest - fastest))
         consecutive_failures = 0
         while True:
             remaining = deadline - self._monotonic()
@@ -362,7 +366,11 @@ class ComfyExecutor:
             if remaining <= 0:
                 raise ComfyExecutionTimeoutError("Comfy execution timed out")
             delay = self._poll_interval_seconds
-            if predicted is not None and not consecutive_failures and abs(now - predicted) <= 0.8:
+            if (
+                predicted is not None
+                and not consecutive_failures
+                and abs(now - predicted) <= window
+            ):
                 delay = 0.1
             try:
                 self._sleep(min(delay, remaining))
