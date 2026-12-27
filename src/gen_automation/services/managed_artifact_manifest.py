@@ -147,7 +147,9 @@ async def build_effective_artifact_manifest(
     ):
         raise ManagedArtifactManifestError("required LoRA identity is invalid")
     all_baseline_artifacts = list(baseline.artifacts)
-    if required_checkpoint_sha256 is not None:
+    if required_checkpoint_sha256 is not None or additional_ids:
+        # A managed LoRA activation checks the existing storage budget without
+        # requesting a checkpoint. SnapRef is static and never part of that stack.
         # Neither the old Anima support files nor the new MOSS stack may
         # affect the other family's manifest identity or cold-start cost.
         moss = required_checkpoint_sha256 == MOSS_MODEL

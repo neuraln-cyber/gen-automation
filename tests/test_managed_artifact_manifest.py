@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from sqlalchemy import select
 
 from gen_automation.db.models import AdminUser, ManagedLoraArtifact, ModelArtifactApproval
 from gen_automation.db.session import Database
@@ -409,6 +410,13 @@ async def test_moss_is_demand_scoped_and_leaves_existing_anima_digest_intact(
         for sha, (kind, name, size) in MOSS_STACK.items()
     )
     combined = create_artifact_manifest((*original.artifacts, *extra))
+    pending = await _add_managed(
+        db,
+        owner_id=owner,
+        index=177,
+        lifecycle=ManagedLoraLifecycle.PENDING_ACTIVATION,
+        activated=False,
+    )
     for sha, family, kind in [
         ("c" * 64, GenerationModelFamily.ANIMA, ModelArtifactKind.CHECKPOINT),
         (MOSS_MODEL, GenerationModelFamily.MOSS, ModelArtifactKind.CHECKPOINT),
@@ -438,6 +446,21 @@ async def test_moss_is_demand_scoped_and_leaves_existing_anima_digest_intact(
         before = await select_stack(original, "c" * 64)
         after = await select_stack(combined, "c" * 64)
         assert before.manifest_json == after.manifest_json
+        pending_id = await session.scalar(
+            select(ManagedLoraArtifact.id).where(ManagedLoraArtifact.artifact_sha256 == pending)
+        )
+        assert pending_id is not None
+        activation = await build_effective_artifact_manifest(
+            session,
+            baseline=combined,
+            expected_bucket=BUCKET,
+            additional_artifact_ids=(pending_id,),
+            required_lora_sha256s=(),
+        )
+        assert {a.sha256 for a in activation.manifest.artifacts} == {
+            *(a.sha256 for a in original.artifacts),
+            pending,
+        }
         assert valid_moss_stack((await select_stack(combined, MOSS_MODEL)).manifest.artifacts)
         for missing in extra:
             broken = create_artifact_manifest(tuple(a for a in combined.artifacts if a != missing))

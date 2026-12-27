@@ -256,13 +256,15 @@ variable "salad_worker_artifact_object_versions" {
 }
 
 variable "salad_worker_artifact_extension_object_versions" {
-  description = "Additional exact model-bucket object keys and immutable S3 VersionIds readable by Salad workers through one additive customer-managed policy. Use this only after the compact inline policy is full."
+  description = "Additional exact model-bucket object keys and immutable S3 VersionIds readable by Salad workers through the additive models bucket policy. Use this only after the compact inline policy is full."
   type        = map(string)
   default     = {}
 
   validation {
     condition = (
-      length(var.salad_worker_artifact_extension_object_versions) <= 20
+      # 17 retained versions plus four MOSS files. The full rendered document
+      # must also fit the existing 20,480-character S3 policy precondition.
+      length(var.salad_worker_artifact_extension_object_versions) <= 21
       && alltrue([
         for object_key, version_id in var.salad_worker_artifact_extension_object_versions :
         can(regex(
@@ -277,7 +279,7 @@ variable "salad_worker_artifact_extension_object_versions" {
         && length(version_id) <= 1024
       ])
     )
-    error_message = "At most 20 extension entries may use reviewed worker model, support-artifact, or I2V manifest keys and nonblank, non-null immutable VersionIds of at most 1,024 characters."
+    error_message = "At most 21 extension entries may use reviewed worker model, support-artifact, or I2V manifest keys and nonblank, non-null immutable VersionIds of at most 1,024 characters."
   }
 }
 

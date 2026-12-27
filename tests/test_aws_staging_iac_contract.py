@@ -398,6 +398,7 @@ def test_salad_artifact_reader_extension_is_additive_and_exact_version_only() ->
     extension = policy.split('dynamic "statement" {', maxsplit=1)[1]
 
     assert 'variable "salad_worker_artifact_extension_object_versions"' in variables
+    assert "length(var.salad_worker_artifact_extension_object_versions) <= 21" in variables
     assert "salad_worker_artifact_extension_object_versions = {}" in tfvars
     assert "models_bucket_policy_max_characters = 20480" in locals_source
     assert "local.salad_worker_artifact_extension_sorted_keys" in policy
