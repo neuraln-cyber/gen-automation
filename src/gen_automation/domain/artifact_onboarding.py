@@ -145,9 +145,10 @@ class ArtifactOnboardingEntry(StrictOnboardingModel):
         if (
             self.kind == ArtifactKind.DIFFUSION_MODEL
             and self.approval is not None
-            and self.approval.model_family != GenerationModelFamily.ANIMA
+            and self.approval.model_family
+            not in {GenerationModelFamily.ANIMA, GenerationModelFamily.MOSS}
         ):
-            raise ValueError("diffusion model approvals must use the Anima model family")
+            raise ValueError("diffusion model approvals must use the Anima or MOSS model family")
         return self
 
 

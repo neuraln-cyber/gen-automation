@@ -5,7 +5,7 @@ import math
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 from uuid import UUID
 
@@ -58,8 +58,10 @@ from gen_automation.gpu_worker.models import (
     GeneratePayload,
     GeneratePayloadReference,
     ReferencedGenerateEnvelope,
+    StyleReference,
     UploadGrant,
 )
+from gen_automation.gpu_worker.moss import MOSS_MODEL, MOSS_WORKFLOW, valid_moss_stack
 from gen_automation.gpu_worker.security import calculate_signature
 from gen_automation.services.collection import (
     RetryUploadSalvageDeferredError,
@@ -71,7 +73,9 @@ from gen_automation.services.controlled_trio import (
     controlled_trio_bindings,
     prepare_controlled_trio_template,
 )
+from gen_automation.services.dashboard_previews import DashboardPreviewError, worker_style_preview
 from gen_automation.services.salad import SaladJobInputContext, SaladJobInputDeferredError
+from gen_automation.services.style_reference import style_master
 from gen_automation.storage.base import (
     ObjectAlreadyExistsError,
     ObjectConflictError,
@@ -94,6 +98,9 @@ LORA_CHAIN_NODE_CLASS = "GenAutomationLoraChain"
 CONTROLLED_DUO_MARKER_NODE_CLASS = "GenAutomationControlledDuoV2"
 MULTI_PROMPT_SHARED_NODE_CLASSES = frozenset(
     {
+        "LoadImage",
+        "SnapRefMossAdvanced",
+        "SkipLayerGuidanceDiTSimple",
         "CheckpointLoaderSimple",
         "UNETLoader",
         "CLIPLoader",
@@ -136,10 +143,26 @@ class _ResolvedJobParameters:
             loras.append(value)
         selected_generation = generation or self.generation
         generation_binding = selected_generation.model_dump(mode="json")
+        if runtime.style_filename:
+            generation_binding["style_filename"] = runtime.style_filename
         generation_binding["clip_stop_at_layer"] = -selected_generation.clip_skip
         generation_binding["detailer_prompt"] = (
             selected_generation.detailer_prompt or selected_generation.prompt
         )
+        if selected_generation.style_prefix or selected_generation.scene_direction:
+            main_prompt = _join_prompt_parts(
+                selected_generation.style_prefix,
+                selected_generation.prompt,
+                selected_generation.scene_direction,
+            )
+            generation_binding["prompt"] = main_prompt
+            generation_binding["detailer_prompt"] = (
+                _join_prompt_parts(
+                    selected_generation.style_prefix, selected_generation.detailer_prompt
+                )
+                if selected_generation.detailer_prompt
+                else main_prompt
+            )
         generation_binding["detailer_negative_prompt"] = (
             selected_generation.detailer_negative_prompt or selected_generation.negative_prompt
         )
@@ -194,6 +217,7 @@ class _RuntimeArtifactBindings:
     detector_filename: str | None
     text_encoder_filename: str | None
     vae_filename: str | None
+    style_filename: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -451,6 +475,20 @@ def _resolve_runtime_artifacts(
     if len(primaries) != 1:
         raise WorkerInputError("generation artifacts do not match the worker manifest")
     checkpoint = primaries[0]
+    moss = checkpoint.sha256 == MOSS_MODEL
+    if (
+        moss != (resolved.workflow.sha256 == MOSS_WORKFLOW)
+        or moss != (resolved.generation.style_asset_id is not None)
+        or (
+            moss
+            and (
+                not valid_moss_stack(manifest.artifacts)
+                or resolved.loras
+                or (resolved.generation.outputs_per_job > 1 and not resolved.output_generations)
+            )
+        )
+    ):
+        raise WorkerInputError("MOSS requires a complete pinned, single-image SnapRef graph")
     if (
         checkpoint.source_object_id is not None
         and checkpoint.source_object_id != resolved.checkpoint.storage_key
@@ -620,6 +658,7 @@ def _resolve_job_parameters(context: SaladJobInputContext) -> _ResolvedJobParame
             for item in output_generations
             for value in (
                 item.prompt,
+                *(s for s in (item.style_prefix, item.scene_direction) if s),
                 item.character_a_prompt,
                 item.character_b_prompt,
                 item.character_a_pose_prompt,
@@ -1867,9 +1906,38 @@ class SaladWorkerJobInputProvider:
         if not 4096 <= self.max_envelope_bytes <= MAX_ENVELOPE_BYTES:
             raise ValueError("worker envelope byte limit is invalid")
 
+    async def _style_reference(self, generation: GenerationParameters) -> StyleReference | None:
+        if generation.style_asset_id is None:
+            return None
+        try:
+            master = await style_master(self.session, generation.style_asset_id)
+            if (
+                master.sha256 != generation.style_sha256
+                or not master.sha256
+                or not master.byte_size
+                or not master.object_key
+                or not master.object_version_id
+            ):
+                raise WorkerInputError("style master no longer matches release")
+            url, digest, byte_size = await worker_style_preview(
+                self.session,
+                self.store,
+                asset_id=master.id,
+                master_sha256=master.sha256,
+                expires_in=self.upload_grant_ttl_seconds,
+            )
+            return StyleReference(url=url, sha256=digest, byte_size=byte_size)
+        except ObjectStoreSigningDeferredError:
+            raise SaladJobInputDeferredError(reason="storage_credentials") from None
+        except (ValueError, ObjectStoreError, DashboardPreviewError):
+            raise WorkerInputError("style master unavailable") from None
+
     async def build_job_input(self, context: SaladJobInputContext) -> dict[str, object]:
         resolved = _resolve_job_parameters(context)
         runtime = _resolve_runtime_artifacts(resolved, self.artifact_manifest)
+        style_reference = await self._style_reference(resolved.generation)
+        if style_reference:
+            runtime = replace(runtime, style_filename=f"style-{style_reference.sha256}.png")
         workflow = await _load_workflow(
             self.store,
             specification=resolved.workflow,
@@ -1900,6 +1968,7 @@ class SaladWorkerJobInputProvider:
             raise WorkerInputError("rendered workflow exceeds the configured size limit")
         reserved_envelope_bytes = (
             rendered_workflow_bytes
+            + (8192 if style_reference else 0)
             + context.expected_output_count * MAX_SERIALIZED_UPLOAD_GRANT_BYTES
             + MAX_SIGNED_ENVELOPE_FIXED_OVERHEAD_BYTES
         )
@@ -1969,6 +2038,7 @@ class SaladWorkerJobInputProvider:
             grants.append(grant)
 
         payload = GeneratePayload(
+            style_reference=style_reference,
             job_id=str(context.generation_job_id),
             attempt_id=str(context.generation_attempt_id),
             artifact_manifest_sha256=self.artifact_manifest_sha256,

@@ -25,6 +25,7 @@ def verify_comfy_nodes(env: dict[str, str], root: Path) -> None:
         checkpoint_root=Path("/opt/comfyui/models/checkpoints"),
         worker_log_level="warning",
         fp32_vae=True,
+        snapref=True,
     )
     command = (*build_comfy_command(settings), "--cpu")
     with subprocess.Popen(command, cwd=settings.comfy_main.parent, env=env) as server:  # noqa: S603

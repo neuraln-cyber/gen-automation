@@ -28,11 +28,13 @@ from gen_automation.gpu_worker.artifacts import (
     ModelArtifactSpec,
     create_artifact_manifest,
 )
+from gen_automation.gpu_worker.moss import MOSS_STACK, MOSS_WORKFLOW
 from gen_automation.services.artifact_onboarding import (
     ArtifactOnboardingError,
     _load_base_manifest,
     _require_remote_artifact,
     _union_artifact_catalog,
+    _validate_workflow,
     onboard_artifacts,
     parse_onboarding_plan,
 )
@@ -985,3 +987,20 @@ def test_cli_outputs_cannot_overwrite_inputs_or_each_other(tmp_path: Path) -> No
             manifest_path=base_manifest_path.resolve(),
             sha256_path=(tmp_path / "manifest.sha256").resolve(),
         )
+
+
+def test_moss_pilot_catalog_is_exact_and_additive() -> None:
+    directory = REPOSITORY_ROOT / "examples"
+    plan = ArtifactOnboardingPlan.model_validate_json(
+        (directory / "moss-artifact-onboarding-plan.template.json").read_bytes()
+    )
+    assert plan.base_manifest_path == "../catalog/current-deployed-artifact-manifest.json"
+    assert {
+        a.sha256: (a.kind, a.target_filename, a.exact_size_bytes) for a in plan.artifacts
+    } == MOSS_STACK
+    assert all(
+        a.local_path and (not a.approval or a.approval.experiment_only) for a in plan.artifacts
+    )
+    (graph,) = plan.workflows
+    assert graph.model_family == GenerationModelFamily.MOSS
+    assert _validate_workflow(graph, plan_directory=directory).sha256 == MOSS_WORKFLOW

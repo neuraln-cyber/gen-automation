@@ -62,6 +62,10 @@ _FIELDS = frozenset(
 )
 _OPTIONAL_FIELDS = frozenset(
     {
+        "style_prefix",
+        "scene_direction",
+        "style_asset_id",
+        "style_strength",
         "detailer_steps",
         # Accepted only for forms rendered before the automatic-final-size rollout.
         # The submitted value is ignored; the server derives the target from the plan.
@@ -152,6 +156,18 @@ async def read_new_set_form(request: Request) -> BrowserNewSetForm:
                 )
             )
         command = NewSetSubmission(
+            style_prefix=values.get("style_prefix", ""),
+            scene_direction=values.get("scene_direction", ""),
+            style_asset_id=(
+                _uuid(values["style_asset_id"], label="Style master")
+                if values.get("style_asset_id")
+                else None
+            ),
+            style_strength=(
+                _float(values["style_strength"], label="Style strength")
+                if values.get("style_strength")
+                else None
+            ),
             slug=values["slug"],
             title=values["title"],
             composition_mode=values.get("composition_mode", "single"),

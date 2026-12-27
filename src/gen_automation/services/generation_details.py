@@ -526,6 +526,22 @@ def _response_payload(
         "composition": _composition_payload(generation),
         "prompts": _prompt_payload(generation, resolution),
         "sampling": {
+            **(
+                {
+                    "style_prefix": generation.style_prefix,
+                    "scene_direction": generation.scene_direction,
+                }
+                if generation.style_prefix or generation.scene_direction
+                else {}
+            ),
+            **(
+                {
+                    "style_asset_id": str(generation.style_asset_id),
+                    "style_strength": generation.style_strength,
+                }
+                if generation.style_asset_id
+                else {}
+            ),
             "seed": str(generation.seed),
             "width": generation.width,
             "height": generation.height,

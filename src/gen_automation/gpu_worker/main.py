@@ -40,6 +40,7 @@ from gen_automation.gpu_worker.bootstrap import (
 )
 from gen_automation.gpu_worker.comfy import ComfyConfigurationError, ComfyExecutor
 from gen_automation.gpu_worker.models import WorkerEnvironment, WorkerSettings
+from gen_automation.gpu_worker.moss import MOSS_STACK
 
 COMFY_SHUTDOWN_GRACE_SECONDS = 20.0
 COMFY_MONITOR_INTERVAL_SECONDS = 1.0
@@ -134,6 +135,7 @@ class _ComfyLaunchSettings:
     checkpoint_root: Path
     worker_log_level: str
     fp32_vae: bool
+    snapref: bool = False
 
     @classmethod
     def from_runtime_settings(
@@ -141,6 +143,7 @@ class _ComfyLaunchSettings:
         settings: WorkerRuntimeSettings,
         *,
         fp32_vae: bool,
+        snapref: bool = False,
     ) -> "_ComfyLaunchSettings":
         return cls(
             comfy_base_url=settings.comfy_base_url,
@@ -150,6 +153,7 @@ class _ComfyLaunchSettings:
             checkpoint_root=settings.checkpoint_root,
             worker_log_level=settings.worker_log_level,
             fp32_vae=fp32_vae,
+            snapref=snapref,
         )
 
 
@@ -337,6 +341,11 @@ def build_comfy_command(
         "--whitelist-custom-nodes",
         "ComfyUI-Impact-Pack",
         "ComfyUI-Impact-Subpack",
+        *(
+            ("ComfyUI-SnapRef-Moss",)
+            if isinstance(settings, _ComfyLaunchSettings) and settings.snapref
+            else ()
+        ),
         "--offline",
         "--disable-metadata",
         "--models-directory",
@@ -1404,6 +1413,7 @@ async def _serve_worker_lifecycle(
         comfy_launch_settings = _ComfyLaunchSettings.from_runtime_settings(
             settings,
             fp32_vae=_manifest_requires_fp32_vae(bootstrap_result.artifacts),
+            snapref={a.sha256 for a in bootstrap_result.artifacts} == set(MOSS_STACK),
         )
         startup_stage[0] = "comfy_start"
         process = start_comfy(comfy_launch_settings)
@@ -1412,6 +1422,9 @@ async def _serve_worker_lifecycle(
         worker_settings = settings.to_worker_settings()
         application = create_worker_app(
             settings=worker_settings,
+            style_directory=(
+                settings.comfy_runtime_root / "input" if comfy_launch_settings.snapref else None
+            ),
             executor=executor,
             worker_restart_event=worker_restart_event,
             worker_recycle_event=worker_recycle_event,

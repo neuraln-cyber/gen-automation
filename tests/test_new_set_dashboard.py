@@ -239,6 +239,10 @@ def test_new_set_form_freezes_and_queues_an_idempotent_plan(client: TestClient) 
     assert "data-random-seed" in page.text
     assert 'name="seed" value="-1" min="-1"' in page.text
     assert 'name="detailer_steps"' in page.text
+    assert 'data-style-mode="anima" hidden disabled' in page.text
+    assert 'data-style-mode="moss" hidden disabled' in page.text
+    assert 'name="style_prefix"' in page.text
+    assert 'name="style_asset_id"' in page.text
     assert 'placeholder="Match main steps"' in page.text
     assert "Actual seeds are saved with each result" in page.text
     assert (

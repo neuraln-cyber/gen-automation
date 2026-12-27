@@ -1,4 +1,4 @@
-# Third-party notices for I2V extensions
+# Third-party notices for worker extensions
 
 ## Lokken two-pass workflow (new jobs only)
 
@@ -134,3 +134,9 @@ notices describe retained, immutable rollback images, not the active native buil
 - Revision: `d3cfe21625e5170126ce06fbfcfe1d88108688c3`
 - License: GPL-3.0; complete upstream LICENSE and unmodified source package are
   included in `/opt/comfyui/custom_nodes/ComfyUI-KJNodes` in the worker image.
+
+## SnapRef Moss 4.1.0
+
+The image worker includes the Python node from [SnapRef Moss](https://huggingface.co/0ppxnhximxr/SnapRef-Moss-v4/tree/05ca53f158e86d431da232d251ebda0e8f11b16b/comfyui/ComfyUI-SnapRef-Moss)
+under Apache-2.0. Its license ships with the node. Weights are separate
+artifacts, not bundled in the container.

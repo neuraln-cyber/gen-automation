@@ -38,6 +38,7 @@ from gen_automation.domain.generation_limits import (
 )
 from gen_automation.domain.release_spec import GenerationParameters, ReleaseSpecification
 from gen_automation.gpu_worker.artifacts import ArtifactKind
+from gen_automation.gpu_worker.moss import MOSS_MODEL
 from gen_automation.schemas import GenerationPlanRead
 from gen_automation.services.compliance import (
     ReleaseApprovalError,
@@ -249,6 +250,7 @@ def _job_parameters(
         for generation in output_generations
         for field in (
             "prompt",
+            *(name for name in ("style_prefix", "scene_direction") if name in generation),
             "character_a_prompt",
             "character_b_prompt",
             "character_a_pose_prompt",
@@ -435,6 +437,8 @@ async def approve_and_expand_generation_plan(
         approval_snapshot = await validate_release_approvals(session, specification)
     except ReleaseApprovalError as error:
         raise GenerationPlanConflictError(str(error)) from error
+    if specification.checkpoint.sha256 == MOSS_MODEL and not settings.lora_manager_enabled:
+        raise GenerationPlanConflictError("MOSS requires demand-scoped model selection")
     if settings.lora_manager_enabled:
         try:
             effective_manifest = await effective_artifact_manifest_from_settings(

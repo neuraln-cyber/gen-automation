@@ -37,6 +37,10 @@ DEFAULT_APPROVED_WORKFLOW_NODE_CLASSES = frozenset(
         "ConditioningSetAreaPercentage",
         "ConditioningSetMask",
         "EmptyLatentImage",
+        "EmptyFlux2LatentImage",
+        "SkipLayerGuidanceDiTSimple",
+        "LoadImage",
+        "SnapRefMossAdvanced",
         "FaceDetailer",
         "FeatherMask",
         "KSampler",
@@ -207,6 +211,14 @@ class UploadGrant(BaseModel):
         return value
 
 
+class StyleReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    url: str = Field(min_length=9, max_length=4096, repr=False)
+    sha256: Sha256Text
+    byte_size: int = Field(ge=1, le=512 * 1024)
+
+
 class GeneratePayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
@@ -216,6 +228,7 @@ class GeneratePayload(BaseModel):
     runtime_admission_id: RuntimeAdmissionId
     runtime_worker_instance_id: RuntimeWorkerInstanceId
     workflow: JsonObject
+    style_reference: StyleReference | None = Field(default=None, exclude_if=lambda v: v is None)
     uploads: list[UploadGrant] = Field(min_length=1, max_length=MAX_HARD_OUTPUTS)
 
     @field_validator("uploads")

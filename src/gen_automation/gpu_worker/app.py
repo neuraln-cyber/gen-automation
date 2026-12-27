@@ -12,9 +12,10 @@ import time
 from collections import OrderedDict, deque
 from collections.abc import Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -50,6 +51,7 @@ from gen_automation.gpu_worker.runtime import (
     WorkerPayloadDownloadError,
 )
 from gen_automation.gpu_worker.security import AuthorizationError, verify_authorization
+from gen_automation.gpu_worker.style import staged_style, verify_style_graph
 
 MAX_JSON_DEPTH = 64
 MAX_JSON_ITEMS = 50_000
@@ -386,6 +388,7 @@ def create_worker_app(
     executor: ComfyExecutor,
     uploader: MultipartUploader | None = None,
     payload_downloader: PayloadDownloader | None = None,
+    style_directory: Path | None = None,
     worker_restart_event: asyncio.Event | None = None,
     worker_recycle_event: asyncio.Event | None = None,
     now: Callable[[], float] = time.time,
@@ -526,6 +529,9 @@ def create_worker_app(
                 expected_count=len(payload.uploads),
             )
             for _output_index, workflow in progressive_workflows:
+                verify_style_graph(
+                    workflow, payload.style_reference, enabled=style_directory is not None
+                )
                 validate_approved_workflow(
                     workflow,
                     settings.approved_workflow_node_classes,
@@ -538,7 +544,7 @@ def create_worker_app(
         # bounded replay cache race-free. Retain acknowledged uploads even if a
         # later branch fails, so an identical retry can resume progressive work.
         # Only response metadata is cached, never generated image bytes.
-        async with execution_lock:
+        async with execution_lock, AsyncExitStack() as resources:
             current_time = int(now())
             expired = [
                 attempt_id
@@ -572,6 +578,15 @@ def create_worker_app(
                 replay_cache[payload.attempt_id] = progress
 
             loop = asyncio.get_running_loop()
+            if payload.style_reference is not None:
+                await resources.enter_async_context(
+                    staged_style(
+                        payload.style_reference,
+                        style_directory,
+                        resolved_payload_downloader,
+                        settings.upload_origin,
+                    )
+                )
             grants_by_index = {grant.output_index: grant for grant in payload.uploads}
             uploaded_indices = {output.output_index for output in progress.uploaded}
             remaining = deque(progressive_workflows)

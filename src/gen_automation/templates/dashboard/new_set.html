@@ -281,7 +281,7 @@
               <select data-model-family-picker aria-describedby="model-family-help">
                 {% if not options.model_families %}<option value="">No compatible model families</option>{% endif %}
                 {% for family in options.model_families %}
-                  <option value="{{ family.value }}">{{ family.value | capitalize }}</option>
+                  <option value="{{ family.value }}">{{ 'MOSS · SnapRef' if family.value == 'moss' else family.value | capitalize }}</option>
                 {% endfor %}
               </select>
               <small id="model-family-help" class="visually-hidden">Filters compatible checkpoints and workflows.</small>
@@ -312,6 +312,7 @@
                     data-workflow-version="{{ workflow.version }}"
                     data-workflow-sha256="{{ workflow.sha256 }}"
                     data-model-family="{{ workflow.model_family.value }}"
+                    data-style-blocks="{{ 'true' if workflow.supports_style_blocks|default(false) else 'false' }}"
                     data-upscaler-enabled="{{ 'true' if workflow.has_hires_pass else 'false' }}"
                     data-detailer-enabled="{{ 'true' if workflow.has_face_detailer else 'false' }}"
                     data-detailer-steps="{{ 'true' if workflow.supports_detailer_steps else 'false' }}"
@@ -341,6 +342,34 @@
               </small>
             </label>
           </div>
+          <fieldset class="composition-builder" data-style-mode="anima" hidden disabled>
+            <legend>Anima · consistent style</legend>
+            <div class="form-grid">
+              <label>Fixed style tags
+                <textarea rows="2" name="style_prefix" maxlength="512" placeholder="Linework, lighting, colors…">{{ form_values.get('style_prefix', '') }}</textarea>
+                <small>Added to every batch and face pass. Keep outfit wildcards in the main prompt.</small>
+              </label>
+              <label>Scene direction
+                <textarea rows="2" name="scene_direction" maxlength="1024" placeholder="Describe who does what and where, in plain language.">{{ form_values.get('scene_direction', '') }}</textarea>
+                <small>Follows each prompt. Leave both fields empty for Classic.</small>
+              </label>
+            </div>
+          </fieldset>
+          <fieldset class="composition-builder" data-style-mode="moss" hidden disabled>
+            <legend>MOSS · SnapRef style</legend>
+            <p>Use a saved image for linework, color and shading. Describe the new subject and outfit in your prompt.</p>
+            <div class="form-grid">
+              <label>Style master
+                <input name="style_asset_id" value="{{ form_values.get('style_asset_id', '') }}" required maxlength="36" placeholder="Paste an image ID from Review">
+                <small>In Review, open image details and click Copy style ID.</small>
+              </label>
+              <label>Reference strength
+                <input name="style_strength" type="number" step="0.05" min="0.05" max="2" required value="{{ form_values.get('style_strength') or '1' }}">
+                <small>Start at 1. Reduce if the original outfit carries over.</small>
+              </label>
+            </div>
+            <p class="muted">3090 pilot · 768 × 1280 · 30 steps. Try a single image first. Uses the same GPU tier but may take longer. Anima LoRAs do not apply.</p>
+          </fieldset>
           {% set trio_available = options.workflows | selectattr('supports_controlled_trio_v1') | list | length > 0 %}
           <section class="composition-builder" data-composition-builder data-new-set-composition data-controlled-duo-builder data-trio-available="{{ 'true' if trio_available else 'false' }}">
             <div class="composition-heading">

@@ -19,7 +19,7 @@ from gen_automation.db.session import Database
 from gen_automation.domain.canonical import canonical_sha256
 from gen_automation.domain.controlled_duo import DuoCompositionPreset, TrioCompositionPreset
 from gen_automation.domain.deliverability import require_comfy_workflow_deliverability
-from gen_automation.domain.enums import AssetState
+from gen_automation.domain.enums import AssetKind, AssetState
 from gen_automation.domain.near_black_recovery import build_near_black_seed_recovery_plan
 from gen_automation.domain.release_spec import GenerationParameters
 from gen_automation.domain.signing import derive_public_key, encode_base64url
@@ -41,6 +41,7 @@ from gen_automation.gpu_worker.models import (
     WorkerSettings,
     validate_approved_workflow,
 )
+from gen_automation.gpu_worker.moss import MOSS_MODEL, MOSS_STACK, MOSS_WORKFLOW
 from gen_automation.gpu_worker.security import verify_authorization
 from gen_automation.services.assets import finalize_raw_master
 from gen_automation.services.controlled_trio import (
@@ -62,6 +63,9 @@ from gen_automation.storage.base import (
 from gen_automation.storage.memory import MemoryObjectStore
 
 NOW = 2_000_000_000
+MOSS_BODY = (
+    Path(__file__).resolve().parents[1] / "workflows/moss-snapref-style-v1.json"
+).read_bytes()
 SIGNING_PRIVATE_KEY = encode_base64url(bytes(range(1, 33)))
 VERIFICATION_PUBLIC_KEY = derive_public_key(SIGNING_PRIVATE_KEY)
 RUNTIME_ADMISSION_ID = "1" * 32
@@ -2629,3 +2633,163 @@ async def test_upload_grant_ttl_must_cover_acceptance_and_execution(
                 signature_ttl_seconds=7200,
                 upload_grant_ttl_seconds=8000,
             )
+
+
+@pytest.mark.asyncio
+async def test_anima_style_layers_preserve_explicit_face_prompt_and_seed(
+    worker_input_context: WorkerInputContext,
+) -> None:
+    ctx = _anima_context(
+        worker_input_context, workflow_body=ANIMA_DETAILER_WORKFLOW_BODY, detector=True
+    )
+    parameters = dict(ctx.job_context.parameters)
+    parameters["generation"] = {
+        **parameters["generation"],
+        "style_prefix": "ink",
+        "scene_direction": "Left of frame.",
+    }
+    ctx = replace(
+        ctx,
+        job_context=replace(
+            ctx.job_context, parameters=parameters, parameters_sha256=canonical_sha256(parameters)
+        ),
+    )
+    graph = GenerateEnvelope.model_validate(await _build(ctx)).payload.workflow
+    texts = {n["inputs"]["text"] for n in graph.values() if n["class_type"] == "CLIPTextEncode"}
+    assert "ink, private test prompt, Left of frame." in texts
+    assert "ink, expressive face" in texts
+    assert graph["8"]["inputs"]["seed"] == 42
+
+
+@pytest.mark.asyncio
+async def test_moss_snapref_signed_progressive_job(
+    worker_input_context: WorkerInputContext, tmp_path: Path
+) -> None:
+    ctx = worker_input_context
+    body = MOSS_BODY
+    assert hashlib.sha256(body).hexdigest() == MOSS_WORKFLOW
+    ctx.store.put_for_test(ctx.workflow_key, body, content_type="application/json")
+    manifest = create_artifact_manifest(
+        tuple(
+            ModelArtifactSpec(
+                kind=kind,
+                logical_name=f"moss-{kind.value}",
+                target_filename=name,
+                sha256=sha,
+                exact_size_bytes=size,
+                max_size_bytes=size,
+                source_object_id=f"models/{name}",
+                source_object_version_id="v1",
+            )
+            for sha, (kind, name, size) in MOSS_STACK.items()
+        )
+    )
+    key = "masters/reference.png"
+    image = _png((90, 125, 155))
+    digest = hashlib.sha256(image).hexdigest()
+    ctx.store.put_for_test(key, image)
+    master_id = uuid4()
+    async with ctx.database.sessions() as session:
+        version = await session.get(ReleaseVersion, ctx.job_context.release_version_id)
+        previous = GenerationJob(
+            release_version_id=version.id,
+            logical_key="9" * 64,
+            parameters={},
+            parameters_sha256="1" * 64,
+            provider="salad",
+            expected_output_count=1,
+        )
+        session.add(previous)
+        await session.flush()
+        session.add(
+            Asset(
+                id=master_id,
+                release_id=version.release_id,
+                generation_job_id=previous.id,
+                output_index=0,
+                kind=AssetKind.RAW_MASTER,
+                state=AssetState.AVAILABLE,
+                storage_backend="memory",
+                storage_bucket=ctx.store.bucket,
+                object_key=key,
+                object_version_id=ctx.store.objects[key].version_id,
+                sha256=digest,
+                content_type="image/png",
+                image_format="PNG",
+                width=32,
+                height=24,
+                byte_size=len(image),
+            )
+        )
+        await session.commit()
+    params = dict(ctx.job_context.parameters)
+    generation = {
+        **params["generation"],
+        "style_asset_id": str(master_id),
+        "style_sha256": digest,
+        "style_strength": 0.8,
+    }
+    params.update(
+        schema_version=2,
+        loras=[],
+        checkpoint={
+            **params["checkpoint"],
+            "sha256": MOSS_MODEL,
+            "storage_key": "models/" + MOSS_STACK[MOSS_MODEL][1],
+        },
+        workflow={**params["workflow"], "sha256": MOSS_WORKFLOW},
+        generation=generation,
+        output_generations=[{**generation, "outputs_per_job": 1, "seed": i} for i in (42, 43)],
+        output_prompt_resolutions=[{"seed": 42}, {"seed": 43}],
+    )
+    ctx = replace(
+        ctx,
+        artifact_manifest=manifest,
+        job_context=replace(
+            ctx.job_context, parameters=params, parameters_sha256=canonical_sha256(params)
+        ),
+    )
+    request = await _build(ctx)
+    envelope = GenerateEnvelope.model_validate(request, strict=True)
+    reference = envelope.payload.style_reference
+    assert reference.sha256 != digest and key not in reference.url
+    preview_key = next(k for k in ctx.store.objects if k.startswith("dashboard-previews/"))
+    preview = ctx.store.objects[preview_key]
+    assert preview.version_id in reference.url and preview_key in reference.url
+    assert reference.sha256 == hashlib.sha256(preview.body).hexdigest()
+    assert "https:" not in json.dumps(envelope.payload.workflow)
+    assert envelope.payload.workflow["11"]["inputs"]["strength"] == 0.8
+    assert envelope.payload.workflow["11"]["inputs"]["mode"] == "Style"
+    assert envelope.payload.workflow["2"]["inputs"]["type"] == "moss_image"
+
+    class Download:
+        async def download(self, *, url, expected_bytes):
+            assert expected_bytes == len(preview.body) and url == reference.url
+            return preview.body
+
+    class Execute(_SyntheticComfyExecutor):
+        def execute(self, workflow):
+            assert (tmp_path / f"style-{reference.sha256}.png").is_file()
+            return super().execute(workflow)[:1]
+
+    executor = Execute()
+    app = create_worker_app(
+        settings=WorkerSettings(
+            environment=WorkerEnvironment.TEST,
+            verification_keys={"worker-key-1": VERIFICATION_PUBLIC_KEY},
+            runtime_admission_id=RUNTIME_ADMISSION_ID,
+            runtime_worker_instance_id=RUNTIME_WORKER_INSTANCE_ID,
+            allowed_upload_origin=UPLOAD_ORIGIN,
+            artifact_manifest_sha256=manifest.manifest_sha256,
+        ),
+        style_directory=tmp_path,
+        executor=executor,
+        uploader=_StagingUploader(ctx.store),
+        payload_downloader=Download(),
+        now=lambda: NOW,
+    )
+    with TestClient(app) as client:
+        response = client.post("/jobs/generate", json=request)
+        assert response.status_code == 200, response.text[:150]
+    assert len(executor.workflows) == 2
+    assert not (tmp_path / f"style-{reference.sha256}.png").exists()

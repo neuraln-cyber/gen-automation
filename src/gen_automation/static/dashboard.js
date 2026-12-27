@@ -97,6 +97,7 @@
     }, { capture: true });
   }
   const AUTOMATION_PRESET_FIELDS = Object.freeze([
+    "style_prefix", "scene_direction", "style_asset_id", "style_strength",
     "composition_mode",
     "character_a_prompt",
     "character_b_prompt",
@@ -561,7 +562,7 @@
       if (control instanceof HTMLInputElement
           || control instanceof HTMLTextAreaElement
           || control instanceof HTMLSelectElement) {
-        fields[name] = control.value;
+        if (!control.closest?.("[data-style-mode][disabled]")) fields[name] = control.value;
       }
     });
     const loras = Array.from(form.querySelectorAll("[data-lora-native-slot]")).flatMap((slot) => {
@@ -672,6 +673,8 @@
       if (matchedSelects.has(name)) return;
       // Older presets must not keep variables from the previously selected set.
       const value = name === "prompt_variables" ? (fields[name] ?? "{}")
+        : name === "style_strength" ? (fields[name] || "1")
+        : ["style_prefix", "scene_direction", "style_asset_id"].includes(name) ? (fields[name] ?? "")
         : name === "detailer_steps" ? (fields[name] ?? "") : fields[name];
       const control = namedControl(form, name);
       if (typeof value !== "string") return;
@@ -972,6 +975,10 @@
     const optionFamily = (option) => option?.dataset.modelFamily || "";
     const checkpointFamily = () => optionFamily(checkpoint.selectedOptions.item(0));
     const familyDefaults = Object.freeze({
+      moss: Object.freeze({
+        width: "768", height: "1280", steps: "30", cfg: "3.5",
+        sampler: "euler", scheduler: "simple", clip_skip: "1",
+      }),
       illustrious: Object.freeze({
         width: "1144",
         height: "1480",
@@ -995,6 +1002,22 @@
       "width", "height", "steps", "cfg", "sampler", "scheduler", "clip_skip",
     ]);
     const cachedFamilySettings = new Map();
+    const savedPair = new Map();
+    const updateStylePanel = () => {
+      const family = checkpointFamily();
+      const option = workflow.selectedOptions.item(0);
+      form.querySelectorAll("[data-style-mode]").forEach((panel) => {
+        const active = panel.dataset.styleMode === family
+          && (family === "moss" || option?.dataset.styleBlocks === "true");
+        panel.hidden = !active;
+        panel.disabled = !active;
+      });
+      const stack = form.querySelector("[data-lora-picker]")?.closest("details");
+      if (stack) stack.hidden = family === "moss";
+      const faceSteps = namedControl(form, "detailer_steps");
+      if (faceSteps) faceSteps.disabled = option?.dataset.detailerSteps !== "true";
+    };
+    workflow.addEventListener("change", updateStylePanel);
     const collectFamilySettings = () => Object.fromEntries(
       familySettingNames.flatMap((name) => {
         const control = namedControl(form, name);
@@ -1021,13 +1044,13 @@
       const control = form.querySelector("[data-clip-skip-control]");
       const help = form.querySelector("[data-clip-skip-help]");
       if (!(control instanceof HTMLInputElement)) return;
-      const ignored = family === "anima";
+      const ignored = family === "anima" || family === "moss";
       control.readOnly = ignored;
       if (ignored) control.setAttribute("aria-disabled", "true");
       else control.removeAttribute("aria-disabled");
       if (help) {
         help.textContent = ignored
-          ? "Not used by the Anima workflow."
+          ? (family === "moss" ? "Not used by MOSS." : "Not used by the Anima workflow.")
           : "Applied by Illustrious workflows.";
       }
     };
@@ -1059,12 +1082,18 @@
       const previousFamily = form.dataset.modelFamily || "";
       if (applyDefaults && previousFamily && previousFamily !== family) {
         cachedFamilySettings.set(previousFamily, collectFamilySettings());
+        savedPair.set(previousFamily, [checkpoint.value, workflow.value]);
         applyFamilySettings(family);
       }
       form.dataset.modelFamily = family;
       updateClipSkip(family);
-      const checkpointChanged = filterSelect(checkpoint, family);
-      const workflowChanged = filterSelect(workflow, family);
+      let checkpointChanged = filterSelect(checkpoint, family);
+      let workflowChanged = filterSelect(workflow, family);
+      if (applyDefaults && savedPair.has(family)) {
+        [checkpoint.value, workflow.value] = savedPair.get(family);
+        checkpointChanged = workflowChanged = true;
+      }
+      updateStylePanel();
 
       form.querySelectorAll("[data-lora-option]").forEach((button) => {
         const matches = optionFamily(button) === family;
@@ -1421,9 +1450,16 @@
       setFeedback("Generation preset LoRA stack applied.", "success");
     });
 
+    const stacksByFamily = new Map();
+    let activeFamily = form.dataset.modelFamily;
     form.addEventListener("gen-automation:model-family-changed", (event) => {
       const family = event.detail?.modelFamily || "";
       maximum = maximumForCurrentFamily();
+      if (family !== activeFamily) {
+        stacksByFamily.set(activeFamily, selections.map((entry) => ({ ...entry })));
+        activeFamily = family;
+        selections = stacksByFamily.get(family) || [];
+      }
       const kept = selections.filter((selection) => (
         optionById.get(selection.id)?.dataset.modelFamily === family
       ));
@@ -5564,7 +5600,17 @@
   };
 
   const forgeStyleImageInfo = (details) => {
-    const positive = details.prompts.positive?.resolved || "";
+    // Export what the sampler received, but keep the editable preset's
+    // style fields separate from the original wildcard template.
+    const { style_prefix: prefix, scene_direction: direction } = details.sampling;
+    const compose = (...parts) => parts.map((p) => (p || "").replace(/^[ ,\n\t]+|[ ,\n\t]+$/g, ""))
+      .filter(Boolean).join(", ");
+    const main = details.prompts.positive?.resolved || "";
+    const positive = prefix || direction ? compose(prefix, main, direction) : main;
+    const face = details.prompts.detailer_positive;
+    const faceText = prefix || direction
+      ? (face?.inherited ? positive : compose(prefix, face?.resolved))
+      : (face?.resolved || "");
     const negative = details.prompts.negative?.resolved || "";
     const controlledPrompts = [];
     if (details.composition.mode !== "single") {
@@ -5617,7 +5663,7 @@
     if (details.detailer.enabled === true) {
       sampling.push(
         "ADetailer model: face_yolov8n.pt",
-        `ADetailer prompt: ${details.prompts.detailer_positive?.resolved || ""}`,
+        `ADetailer prompt: ${faceText}`,
         `ADetailer negative prompt: ${details.prompts.detailer_negative?.resolved || ""}`,
         `ADetailer confidence: ${displayValue(details.detailer.bbox_threshold)}`,
         `ADetailer dilate erode: ${displayValue(details.detailer.bbox_dilation)}`,
@@ -5697,6 +5743,9 @@
     assign("detailer_max_size", details.detailer.max_size);
     assign("detailer_denoise", details.detailer.denoise);
     fields.detailer_steps = String(details.detailer.steps ?? "");
+    for (const name of ["style_prefix", "scene_direction", "style_asset_id", "style_strength"]) {
+      if (details.sampling[name] != null) fields[name] = String(details.sampling[name]);
+    }
     assign("detailer_bbox_threshold", details.detailer.bbox_threshold);
     assign("detailer_bbox_dilation", details.detailer.bbox_dilation);
     assign("detailer_bbox_crop_factor", details.detailer.bbox_crop_factor);
@@ -5815,6 +5864,7 @@
     const actions = createNode("div", "generation-details-actions");
     const serialized = JSON.stringify(details, null, 2);
     actions.append(copyButton("Copy all settings JSON", serialized));
+    if (details.asset?.id) actions.append(copyButton("Copy style ID", details.asset.id));
     actions.append(copyButton("Copy Forge-style info", forgeStyleImageInfo(details)));
     actions.append(reuseImageSettingsButton(details));
     body.append(actions);
@@ -5880,6 +5930,10 @@
     addGrid(modelSection, [
       ["Checkpoint", details.checkpoint.name],
       ["Checkpoint SHA-256", details.checkpoint.sha256],
+      ["Fixed style", details.sampling.style_prefix],
+      ["Scene direction", details.sampling.scene_direction],
+      ["SnapRef master ID", details.sampling.style_asset_id],
+      ["Reference strength", details.sampling.style_strength],
     ]);
     addChipList(
       modelSection,
