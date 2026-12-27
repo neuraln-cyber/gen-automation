@@ -141,6 +141,51 @@ before it can upload. Upload order, black-image checks, byte limits and retry ac
 are unchanged. Single-image and legacy batch jobs do not use lookahead. The time saved depends
 on how much upload time overlaps rendering; this is not a reduction in sampler steps.
 
+### Keep a familiar Anima style
+
+On the existing Anima base and base + detailer workflows, leave **Fixed style
+tags** and **Scene direction** empty for the original behavior. No workflow
+file, sampler, LoRA weight, seed or pass count needs to change. To make
+variations, copy a favorite set, move the common rendering tags into Fixed
+style tags (don't duplicate them), and keep subjects and outfit wildcards
+in the batch prompts. Scene direction is a shared plain-language suffix.
+The order is fixed tags → expanded batch prompt → direction. A separate
+face prompt gets the fixed tags but not the scene; an empty one inherits
+the whole positive prompt. The negative prompt is not rewritten.
+
+### Optional MOSS · SnapRef Style (RTX 3090 pilot)
+
+In Review, open details for a saved master with the desired linework, color
+and shading. Choose **Copy style ID**. In Experiment Lab select **MOSS · SnapRef**,
+paste the ID and describe the new subject, outfit and scene. The full image
+guides style, not a character lock. Start with one image at strength 1,
+768 × 1280, Euler/simple, 30 steps, CFG 3.5. Compare against the original
+Anima image before running a set. Hold the MOSS seed fixed while tuning
+strength. Check cost per usable image, including startup, before switching.
+The same GPU rate does not guarantee the same cost per output.
+
+This pilot uses the existing image pool, not a second worker. The separate
+profile does not accept an Anima LoRA stack. The reference is verified at
+submission and delivery, not embedded in settings or fetched from an arbitrary
+URL. Keep the referenced master available. A preset records its ID.
+
+**Rollout is separate from code installation.** Apply the additive family
+migration and use the [artifact onboarding procedure](artifact-onboarding.md)
+with a private copy of [the template](../examples/moss-artifact-onboarding-plan.template.json).
+The template's declarations are not approvals: verify the license, local
+Safetensors files, hashes and byte counts first. Use the actual current
+catalog as the base, never replace it with a MOSS-only manifest. Sources:
+
+- [MiaoMiao Harem MOSS BASE v1.1](https://civitai.red/models/3015023/miaomiao-harem-moss?modelVersionId=3434952), INT8 file 3332286, not the default full-precision file.
+- [Comfy-Org MOSS](https://huggingface.co/Comfy-Org/MOSS-Image/tree/2929efe3cdd506c0a430bcfca70a9a8d805cc095), Qwen3.5 9B INT8 convrot encoder and small Flux2 VAE.
+- [SnapRef Moss v4](https://huggingface.co/0ppxnhximxr/SnapRef-Moss-v4/tree/05ca53f158e86d431da232d251ebda0e8f11b16b), FP8 adapter with the 4.1.0 node. The node also discovers adapters under loras/.
+
+These four files total 16,151,384,240 bytes. Use versioned, read-only
+worker grants, a compatible worker build, and the experiment catalog only.
+Confirm the effective Anima manifest digest has not changed. MOSS is
+selected by explicit checkpoint demand; no weight downloads on Anima jobs.
+To return to the existing profile, choose Anima and copy the original set.
+
 ## Hires + face detailer profile
 
 `workflows/illustrious-sdxl-hires-detailer-v1.json` runs the same two hires

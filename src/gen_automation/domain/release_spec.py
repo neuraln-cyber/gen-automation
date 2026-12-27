@@ -24,7 +24,7 @@ from gen_automation.domain.controlled_duo import (
     require_controlled_trio_capabilities,
 )
 from gen_automation.domain.deliverability import MAX_ACCEPTED_IMAGES_PER_RELEASE
-from gen_automation.domain.detailer_steps import ANIMA_DETAILER_STEPS_SHA256
+from gen_automation.domain.detailer_steps import ANIMA_DETAILER_STEPS_SHA256, ANIMA_STYLE_WORKFLOWS
 from gen_automation.domain.generation_limits import (
     MAX_INLINE_OUTPUTS_PER_SIGNED_GENERATION_JOB,
     MAX_OUTPUTS_PER_GENERATION_JOB,
@@ -36,6 +36,7 @@ from gen_automation.domain.generation_limits import (
     utf8_prompt_bytes,
 )
 from gen_automation.domain.lora_limits import MAX_GENERATION_LORAS
+from gen_automation.gpu_worker.moss import MOSS_MODEL, MOSS_WORKFLOW
 
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 Slug = Annotated[
@@ -123,6 +124,11 @@ class GenerationParameters(StrictModel):
     duo_contract_version: Literal[1, 2, 3] = 1
     composition_preset_id: DuoCompositionPreset | TrioCompositionPreset | None = None
     prompt: str = Field(min_length=1, max_length=20000)
+    style_prefix: str = Field(default="", max_length=512, exclude_if=lambda v: not v)
+    scene_direction: str = Field(default="", max_length=1024, exclude_if=lambda v: not v)
+    style_asset_id: UUID | None = Field(default=None, exclude_if=lambda v: v is None)
+    style_sha256: Sha256 | None = Field(default=None, exclude_if=lambda v: v is None)
+    style_strength: float | None = Field(default=None, gt=0, le=2, exclude_if=lambda v: v is None)
     character_a_prompt: str = Field(default="", max_length=20000)
     character_b_prompt: str = Field(default="", max_length=20000)
     character_a_pose_prompt: str = Field(default="", max_length=20000)
@@ -172,6 +178,9 @@ class GenerationParameters(StrictModel):
 
     @model_validator(mode="after")
     def validate_detailer_sizes(self) -> "GenerationParameters":
+        ref = (self.style_asset_id, self.style_sha256, self.style_strength)
+        if any(v is not None for v in ref) and any(v is None for v in ref):
+            raise ValueError("SnapRef requires a pinned master and strength")
         if self.detailer_max_size < self.detailer_guide_size:
             raise ValueError("detailer maximum size must cover its guide size")
         if self.composition_mode == "duo":
@@ -257,6 +266,7 @@ class GenerationParameters(StrictModel):
                 self.detailer_negative_prompt,
             )
         )
+        prompt_bytes += utf8_prompt_bytes((self.style_prefix, self.scene_direction))
         if prompt_bytes * self.outputs_per_job > MAX_PROMPT_TEXT_BYTES_PER_GENERATION_JOB:
             raise PydanticCustomError(
                 "prompt_budget_exceeded",
@@ -325,6 +335,24 @@ class ReleaseSpecification(StrictModel):
 
     @model_validator(mode="after")
     def validate_release_plan(self) -> "ReleaseSpecification":
+        moss = self.workflow.sha256 == MOSS_WORKFLOW
+        if moss != (self.checkpoint.sha256 == MOSS_MODEL) or (moss and self.loras):
+            raise ValueError("MOSS requires its matching checkpoint and no additional LoRAs")
+        for generation in (self.generation, *(b.generation for b in self.generation_batches)):
+            if moss != (generation.style_asset_id is not None):
+                raise ValueError("a saved style reference is required only for MOSS")
+            if moss and (
+                generation.width % 16
+                or generation.height % 16
+                or generation.width * generation.height > 1280 * 1280
+                or generation.steps > 50
+                or generation.composition_mode != "single"
+            ):
+                raise ValueError("invalid MOSS pilot canvas or sampling budget")
+            if (generation.style_prefix or generation.scene_direction) and (
+                self.workflow.sha256 not in ANIMA_STYLE_WORKFLOWS
+            ):
+                raise ValueError("style and scene controls require an Anima workflow")
         if self.workflow.sha256 != ANIMA_DETAILER_STEPS_SHA256 and (
             self.generation.detailer_steps is not None
             or any(batch.generation.detailer_steps is not None for batch in self.generation_batches)
@@ -475,6 +503,7 @@ class ReleaseCreate(StrictModel):
             generation = batch.generation
             prompt_values = (
                 generation.prompt,
+                *(s for s in (generation.style_prefix, generation.scene_direction) if s),
                 generation.character_a_prompt,
                 generation.character_b_prompt,
                 generation.character_a_pose_prompt,

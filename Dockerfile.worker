@@ -247,6 +247,38 @@ RUN python -c "import sys; assert sys.version_info[:2] == (3, 12)" \
     && grep -Fq 'class MaskComposite(' /opt/comfyui/comfy_extras/nodes_mask.py \
     && grep -Fq 'class FeatherMask(' /opt/comfyui/comfy_extras/nodes_mask.py
 
+# SnapRef Moss v4.1.0 (Apache-2.0). Fetch only the node source and license;
+# no weights or optional background-removal models in the common worker.
+RUN /opt/worker-venv/bin/python - <<'PY'
+import hashlib
+import pathlib
+import urllib.request
+
+base = "https://huggingface.co/0ppxnhximxr/SnapRef-Moss-v4/raw/05ca53f158e86d431da232d251ebda0e8f11b16b/comfyui/ComfyUI-SnapRef-Moss/"
+root = pathlib.Path("/opt/comfyui/custom_nodes/ComfyUI-SnapRef-Moss")
+for file, expected in {
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "__init__.py": "8e5c63dd5bf3fc7c8138b8d392e6bae415ea9a6f7a3e0cad7fbcf399776dd37e",
+    "core/__init__.py": "197e3861ea14749d4436f4d9ed87cddaaf865d48669b339ab5cc8363c8c079b4",
+    "core/adapter.py": "367a00936acfcbc3e1e700d02c9a927ba56e4a03ee23fa0015b223fd635bf556",
+    "core/attn.py": "9465712fa7c56eb1916c8b093811086256bf0a6e65badd0ab479b36bd7912461",
+    "core/compat.py": "136dae64cc94b501629a71d946e90b56c1c3a2047bbe780d50b9f978674d51c6",
+    "core/imaging.py": "029a9f1cba0caeda062ae72676284e3db7ac6c42766888e288f7816de3e9f960",
+    "core/lora.py": "4b40cfab0102787a5614c305668c5cf1db3c43055eaef1166548eff377711772",
+    "core/matting.py": "113ad54834f24fc1f9d3ae9e9bcf80ec323e7346d69729adf77b2c6fbcc42a6b",
+    "core/runtime.py": "77f2dd96e5049d282882ec683dea1e7340828ad2d0eca1a713e4126e321004db",
+    "nodes.py": "a02b291b648d8ff0210bfb1818e020900097321bcd9d984ad01796d87a6c0055",
+}.items():
+    with urllib.request.urlopen(base + file, timeout=30) as response:
+        body = response.read(131072)
+    if hashlib.sha256(body).hexdigest() != expected:
+        raise RuntimeError("SnapRef source integrity failure")
+    if file.endswith(".py"):
+        compile(body, file, "exec")
+    (root / file).parent.mkdir(parents=True, exist_ok=True)
+    (root / file).write_bytes(body)
+PY
+
 COPY src/gen_automation/__init__.py ./src/gen_automation/__init__.py
 COPY src/gen_automation/gpu_worker ./src/gen_automation/gpu_worker
 COPY src/gen_automation/domain/__init__.py ./src/gen_automation/domain/__init__.py

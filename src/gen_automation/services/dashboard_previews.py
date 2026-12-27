@@ -426,6 +426,44 @@ async def _read_cached_preview(
     )
 
 
+async def worker_style_preview(
+    session: AsyncSession,
+    store: ObjectStore,
+    *,
+    asset_id: UUID,
+    master_sha256: str,
+    expires_in: int,
+) -> tuple[str, str, int]:
+    """Grant only the verified metadata-free preview, never the source master."""
+    preview = await load_or_create_dashboard_preview(
+        session,
+        store,
+        asset_id=asset_id,
+        source_token=master_sha256[:DASHBOARD_PREVIEW_TOKEN_LENGTH],
+        max_master_bytes=25 * 1024 * 1024,
+    )
+    key = _preview_object_key(asset_id=asset_id, source_sha256=master_sha256)
+    stored = await store.head(key)
+    if (
+        preview.source_sha256 != master_sha256
+        or stored is None
+        or not stored.version_id
+        or stored.version_id == "null"
+        or stored.byte_size != len(preview.data)
+        or stored.metadata.get("sha256") != preview.sha256
+        or stored.content_type != DASHBOARD_PREVIEW_CONTENT_TYPE
+    ):
+        raise DashboardPreviewConflictError("reference preview identity changed")
+    # Named download selects the direct, pinned upload origin. No CDN changes.
+    url = await store.presign_download(
+        key=key,
+        version_id=stored.version_id,
+        expires_in=expires_in,
+        download_name="reference.jpg",
+    )
+    return url, preview.sha256, stored.byte_size
+
+
 def _preview_object_key(*, asset_id: UUID, source_sha256: str) -> str:
     return f"dashboard-previews/v1/{asset_id}/{source_sha256}.jpg"
 

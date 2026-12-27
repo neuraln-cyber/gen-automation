@@ -1,0 +1,93 @@
+{
+  "version": "v1",
+  "base_manifest_path": "../catalog/current-deployed-artifact-manifest.json",
+  "artifacts": [
+    {
+      "logical_name": "moss-diffusion_model",
+      "kind": "diffusion_model",
+      "object_key": "worker/diffusion-models/sha256/234e8fa8106bf2ac7f83586feb97054cf6e11a23e7cb2c5adfc808031d27b50b/miaomiao_moss_v11_int8.safetensors",
+      "target_filename": "miaomiao_moss_v11_int8.safetensors",
+      "local_path": "../models/moss/miaomiao_moss_v11_int8.safetensors",
+      "sha256": "234e8fa8106bf2ac7f83586feb97054cf6e11a23e7cb2c5adfc808031d27b50b",
+      "exact_size_bytes": 5413697704,
+      "approval": {
+        "name": "MiaoMiao Harem MOSS · Base v1.1 INT8",
+        "model_family": "moss",
+        "source_url": "https://civitai.com/models/3015023?modelVersionId=3434952",
+        "license_url": "https://civitai.com/models/3015023?modelVersionId=3434952",
+        "commercial_use_approved": false,
+        "experiment_only": true,
+        "adult_use_approved": true,
+        "safetensors_verified": true,
+        "evidence": {
+          "summary": "Internal test only. Requires local Safetensors, hash and version checks before registration.",
+          "source_urls": [
+            "https://civitai.com/models/3015023?modelVersionId=3434952"
+          ]
+        }
+      }
+    },
+    {
+      "logical_name": "moss-text_encoder",
+      "kind": "text_encoder",
+      "object_key": "worker/text-encoders/sha256/32e3787472f708fa5f83624acbf5ef23f7fc89c439e05065ea57cfe5a97f025a/qwen3.5_9b_int8_convrot.safetensors",
+      "target_filename": "qwen3.5_9b_int8_convrot.safetensors",
+      "local_path": "../models/moss/qwen3.5_9b_int8_convrot.safetensors",
+      "sha256": "32e3787472f708fa5f83624acbf5ef23f7fc89c439e05065ea57cfe5a97f025a",
+      "exact_size_bytes": 9748121532
+    },
+    {
+      "logical_name": "moss-vae",
+      "kind": "vae",
+      "object_key": "worker/vae/sha256/d8d52ba036475f5fb07c8b435e176d3d97ebfa82f0d1a1c317f9cc1e25bd013b/flux2-vae_small.safetensors",
+      "target_filename": "flux2-vae_small.safetensors",
+      "local_path": "../models/moss/flux2-vae_small.safetensors",
+      "sha256": "d8d52ba036475f5fb07c8b435e176d3d97ebfa82f0d1a1c317f9cc1e25bd013b",
+      "exact_size_bytes": 249521340
+    },
+    {
+      "logical_name": "moss-lora",
+      "kind": "lora",
+      "object_key": "worker/loras/sha256/b8ab715273184e04524ac20be11fde44883d8a54acb3a330a5953fae3584eae9/snapref_moss_v4_fp8.safetensors",
+      "target_filename": "snapref_moss_v4_fp8.safetensors",
+      "local_path": "../models/moss/snapref_moss_v4_fp8.safetensors",
+      "sha256": "b8ab715273184e04524ac20be11fde44883d8a54acb3a330a5953fae3584eae9",
+      "exact_size_bytes": 740043664,
+      "approval": {
+        "name": "SnapRef MOSS v4 · style adapter",
+        "model_family": "moss",
+        "source_url": "https://huggingface.co/0ppxnhximxr/SnapRef-Moss-v4/tree/05ca53f158e86d431da232d251ebda0e8f11b16b",
+        "license_url": "https://huggingface.co/0ppxnhximxr/SnapRef-Moss-v4/blob/05ca53f158e86d431da232d251ebda0e8f11b16b/LICENSE",
+        "commercial_use_approved": false,
+        "experiment_only": true,
+        "adult_use_approved": true,
+        "safetensors_verified": true,
+        "evidence": {
+          "summary": "Internal test only. Requires local Safetensors, hash and version checks before registration.",
+          "source_urls": [
+            "https://huggingface.co/0ppxnhximxr/SnapRef-Moss-v4/tree/05ca53f158e86d431da232d251ebda0e8f11b16b"
+          ]
+        }
+      }
+    }
+  ],
+  "workflows": [
+    {
+      "name": "MOSS · SnapRef Style",
+      "model_family": "moss",
+      "version": "1",
+      "object_key": "workflows/by-sha256/3138d18b4b3dfa1747ed70fe3fbccf046240bfddaf8a19bab928aa74a24326ab.json",
+      "local_path": "../workflows/moss-snapref-style-v1.json",
+      "evidence": {
+        "summary": "Style-only conditioning with one frozen existing master and one image per branch.",
+        "source_urls": [
+          "https://huggingface.co/0ppxnhximxr/SnapRef-Moss-v4/tree/05ca53f158e86d431da232d251ebda0e8f11b16b",
+          "https://civitai.com/models/3015023?modelVersionId=3434952"
+        ],
+        "document_sha256s": [
+          "3138d18b4b3dfa1747ed70fe3fbccf046240bfddaf8a19bab928aa74a24326ab"
+        ]
+      }
+    }
+  ]
+}

@@ -184,9 +184,17 @@ def require_comfy_workflow_deliverability(
 
         visiting.add(node_id)
         try:
-            if node_class == "EmptyLatentImage":
+            if node_class in ("EmptyLatentImage", "EmptyFlux2LatentImage"):
                 width = _positive_comfy_integer(inputs.get("width"))
                 height = _positive_comfy_integer(inputs.get("height"))
+                # Geometry is expressed in 8-pixel units even for Flux's 16px latent.
+                if node_class == "EmptyFlux2LatentImage" and (
+                    width % 16
+                    or height % 16
+                    or width * height > 1280 * 1280
+                    or inputs.get("batch_size") != 1
+                ):
+                    raise DeliverabilityError("invalid MOSS single-image canvas")
                 geometry = _ComfyGeometry(
                     kind="latent",
                     width=width // _LATENT_PIXEL_SCALE,

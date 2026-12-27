@@ -35,6 +35,7 @@ from gen_automation.gpu_worker.artifacts import (
     create_artifact_manifest,
 )
 from gen_automation.gpu_worker.bootstrap import load_artifact_manifest
+from gen_automation.gpu_worker.moss import MOSS_MODEL, MOSS_STACK, valid_moss_stack
 
 
 class ManagedArtifactManifestError(RuntimeError):
@@ -146,6 +147,19 @@ async def build_effective_artifact_manifest(
     ):
         raise ManagedArtifactManifestError("required LoRA identity is invalid")
     all_baseline_artifacts = list(baseline.artifacts)
+    if required_checkpoint_sha256 is not None or additional_ids:
+        # A managed LoRA activation checks the existing storage budget without
+        # requesting a checkpoint. SnapRef is static and never part of that stack.
+        # Neither the old Anima support files nor the new MOSS stack may
+        # affect the other family's manifest identity or cold-start cost.
+        moss = required_checkpoint_sha256 == MOSS_MODEL
+        all_baseline_artifacts = [
+            item for item in all_baseline_artifacts if (item.sha256 in MOSS_STACK) == moss
+        ]
+        if moss and (
+            required_hashes or additional_ids or not valid_moss_stack(tuple(all_baseline_artifacts))
+        ):
+            raise ManagedArtifactManifestError("MOSS requires its exact versioned SnapRef stack")
     selected_family: GenerationModelFamily | None = None
     family_static_lora_hashes: frozenset[str] | None = None
     primary: ModelArtifactSpec | None = None
@@ -162,7 +176,9 @@ async def build_effective_artifact_manifest(
             )
         primary = primary_matches[0]
         selected_family = (
-            GenerationModelFamily.ANIMA
+            GenerationModelFamily.MOSS
+            if required_checkpoint_sha256 == MOSS_MODEL
+            else GenerationModelFamily.ANIMA
             if primary.kind == ArtifactKind.DIFFUSION_MODEL
             else GenerationModelFamily.ILLUSTRIOUS
         )
@@ -187,8 +203,13 @@ async def build_effective_artifact_manifest(
             if artifact.kind == ArtifactKind.LORA
         )
         if baseline_lora_hashes:
+            storage_match = []
+            if selected_family == GenerationModelFamily.MOSS:
+                adapter = next(a for a in all_baseline_artifacts if a.kind == ArtifactKind.LORA)
+                storage_match.append(ModelArtifactApproval.storage_key == adapter.source_object_id)
             approved_family_lora_hashes = await session.scalars(
                 select(ModelArtifactApproval.artifact_sha256).where(
+                    *storage_match,
                     ModelArtifactApproval.artifact_sha256.in_(baseline_lora_hashes),
                     ModelArtifactApproval.kind == ModelArtifactKind.LORA,
                     ModelArtifactApproval.model_family == selected_family,
@@ -199,9 +220,13 @@ async def build_effective_artifact_manifest(
                 )
             )
             family_static_lora_hashes = frozenset(approved_family_lora_hashes.all())
+            if selected_family == GenerationModelFamily.MOSS and not family_static_lora_hashes:
+                raise ManagedArtifactManifestError("MOSS SnapRef adapter is not approved")
         else:
             family_static_lora_hashes = frozenset()
 
+    if selected_family == GenerationModelFamily.MOSS:
+        required_hashes = frozenset()
     active_or_draining = or_(
         ManagedLoraArtifact.lifecycle == ManagedLoraLifecycle.ACTIVE,
         and_(
@@ -288,13 +313,13 @@ async def build_effective_artifact_manifest(
                 )
             )
         ]
-    baseline_hashes = {artifact.sha256 for artifact in all_baseline_artifacts}
+    baseline_hashes = {artifact.sha256 for artifact in baseline.artifacts}
     available_lora_hashes = {
         artifact.sha256 for artifact in artifacts if artifact.kind == ArtifactKind.LORA
     }
-    baseline_names = {artifact.logical_name.casefold() for artifact in all_baseline_artifacts}
+    baseline_names = {artifact.logical_name.casefold() for artifact in baseline.artifacts}
     baseline_targets = {
-        (artifact.kind, artifact.target_filename.casefold()) for artifact in all_baseline_artifacts
+        (artifact.kind, artifact.target_filename.casefold()) for artifact in baseline.artifacts
     }
     managed_hashes: set[str] = set()
     for managed, approval in rows:

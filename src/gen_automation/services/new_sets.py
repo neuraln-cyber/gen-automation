@@ -41,7 +41,7 @@ from gen_automation.domain.deliverability import (
     DeliverabilityError,
     require_generation_deliverability,
 )
-from gen_automation.domain.detailer_steps import ANIMA_DETAILER_STEPS_SHA256
+from gen_automation.domain.detailer_steps import ANIMA_DETAILER_STEPS_SHA256, ANIMA_STYLE_WORKFLOWS
 from gen_automation.domain.enums import (
     ApprovalStatus,
     AssetKind,
@@ -81,6 +81,7 @@ from gen_automation.domain.release_spec import (
     Slug,
     WorkflowSpecification,
 )
+from gen_automation.gpu_worker.moss import MOSS_MODEL, MOSS_SNAPREF, MOSS_WORKFLOW
 from gen_automation.schemas import GenerationPlanRead, ProjectRead, ReleaseRead
 from gen_automation.services.generation import approve_and_expand_generation_plan
 from gen_automation.services.generation_control import (
@@ -94,6 +95,7 @@ from gen_automation.services.gpu_billing import (
     load_shared_gpu_billing_snapshot,
 )
 from gen_automation.services.releases import create_project, create_release
+from gen_automation.services.style_reference import style_master
 from gen_automation.services.wildcards import list_wildcard_libraries
 
 _PROVIDER_STATUS_STALE_AFTER = timedelta(minutes=5)
@@ -194,6 +196,11 @@ class NewSetBatchSubmission(BaseModel):
 
 class NewSetSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+    style_prefix: str = Field(default="", max_length=512, exclude_if=lambda v: not v)
+    scene_direction: str = Field(default="", max_length=1024, exclude_if=lambda v: not v)
+    style_asset_id: UUID | None = Field(default=None, exclude_if=lambda v: v is None)
+    style_strength: float | None = Field(default=None, gt=0, le=2, exclude_if=lambda v: v is None)
 
     slug: Slug
     title: str = Field(min_length=1, max_length=300)
@@ -449,6 +456,10 @@ class WorkflowOption:
     def supports_detailer_steps(self) -> bool:
         return self.sha256 == ANIMA_DETAILER_STEPS_SHA256
 
+    @property
+    def supports_style_blocks(self) -> bool:
+        return self.sha256 in ANIMA_STYLE_WORKFLOWS
+
 
 @dataclass(frozen=True, slots=True)
 class WildcardOption:
@@ -696,6 +707,14 @@ async def list_new_set_options(
             )
         ).all()
     }
+    if not any(
+        row.artifact_sha256 == MOSS_SNAPREF
+        and row.kind == ModelArtifactKind.LORA
+        and row.model_family.value == "moss"
+        and _artifact_available_for_mode(row, experiment_mode=experiment_mode)
+        for row in artifacts
+    ):
+        allowed_families.discard(GenerationModelFamily.MOSS)
     checkpoints = tuple(
         ArtifactOption(
             approval_id=row.id,
@@ -705,6 +724,7 @@ async def list_new_set_options(
         )
         for row in artifacts
         if row.kind == ModelArtifactKind.CHECKPOINT
+        and (row.model_family.value != "moss" or row.artifact_sha256 == MOSS_MODEL)
         and row.model_family.value in {family.value for family in allowed_families}
         and _artifact_available_for_mode(row, experiment_mode=experiment_mode)
     )
@@ -717,6 +737,7 @@ async def list_new_set_options(
         )
         for row in artifacts
         if row.kind == ModelArtifactKind.LORA
+        and row.model_family.value != "moss"
         and row.model_family.value in {family.value for family in allowed_families}
         and _artifact_available_for_mode(row, experiment_mode=experiment_mode)
         and (
@@ -739,7 +760,13 @@ async def list_new_set_options(
         )
     ).all():
         option = _workflow_option(row)
-        if option is not None and option.model_family in allowed_families:
+        if (
+            option is not None
+            and option.model_family in allowed_families
+            and (
+                option.model_family != GenerationModelFamily.MOSS or option.sha256 == MOSS_WORKFLOW
+            )
+        ):
             workflow_options.append(option)
     workflows = tuple(workflow_options)
     wildcard_libraries = await list_wildcard_libraries(session)
@@ -838,6 +865,35 @@ async def create_and_approve_new_set(
     ):
         raise NewSetInputError("checkpoint, workflow, and LoRAs must use the same model family")
     maximum_loras = max_loras_for_model_family(model_family)
+    style_sha256 = None
+    if model_family == GenerationModelFamily.MOSS:
+        if (
+            workflow.workflow_sha256 != MOSS_WORKFLOW
+            or checkpoint.artifact_sha256 != MOSS_MODEL
+            or lora_rows
+            or command.composition_mode != "single"
+        ):
+            raise NewSetInputError("Choose MiaoMiao MOSS v1.1 + SnapRef without other LoRAs.")
+        if not command.style_asset_id or not command.style_strength:
+            raise NewSetInputError("MOSS requires a style master and strength.")
+        if command.steps > 50 or any(
+            w % 16 or h % 16 or w * h > 1280 * 1280
+            for w, h in [
+                (command.width, command.height),
+                *((b.width or command.width, b.height or command.height) for b in command.batches),
+            ]
+        ):
+            raise NewSetInputError("MOSS: use multiples of 16 up to 1.64 MP and at most 50 steps.")
+        try:
+            style_sha256 = (await style_master(session, command.style_asset_id)).sha256
+        except ValueError as exc:
+            raise NewSetInputError(str(exc)) from None
+    elif command.style_asset_id or command.style_strength:
+        raise NewSetInputError("SnapRef master selection requires MOSS.")
+    if (
+        command.style_prefix or command.scene_direction
+    ) and workflow.workflow_sha256 not in ANIMA_STYLE_WORKFLOWS:
+        raise NewSetInputError("Style and scene controls require Anima base or Anima detailer.")
     if len(lora_rows) > maximum_loras:
         raise NewSetInputError(
             f"{model_family.value.title()} generation supports at most {maximum_loras} LoRAs"
@@ -891,6 +947,8 @@ async def create_and_approve_new_set(
     # Defaults are not a job. Apply each batch's overrides and actual fan-out
     # before checking prompt budgets, including when the first batch is short.
     defaults = command.model_dump(mode="python", include=set(GenerationParameters.model_fields))
+    if style_sha256:
+        defaults["style_sha256"] = style_sha256
     generation_batches: list[GenerationBatchSpecification] = []
     implicit_seed_offset = 0
     for batch in command.batches:

@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from sqlalchemy import select
 
 from gen_automation.db.models import AdminUser, ManagedLoraArtifact, ModelArtifactApproval
 from gen_automation.db.session import Database
@@ -20,6 +21,7 @@ from gen_automation.gpu_worker.artifacts import (
     ModelArtifactSpec,
     create_artifact_manifest,
 )
+from gen_automation.gpu_worker.moss import MOSS_MODEL, MOSS_SNAPREF, MOSS_STACK, valid_moss_stack
 from gen_automation.services.managed_artifact_manifest import (
     ManagedArtifactManifestError,
     build_effective_artifact_manifest,
@@ -105,7 +107,7 @@ async def _add_family_approval(
     kind: ModelArtifactKind,
     family: GenerationModelFamily,
 ) -> None:
-    experiment_only = family == GenerationModelFamily.ANIMA
+    experiment_only = family in (GenerationModelFamily.ANIMA, GenerationModelFamily.MOSS)
     async with database.sessions() as session:
         session.add(
             ModelArtifactApproval(
@@ -386,3 +388,81 @@ async def test_only_a_previously_activated_retiring_lora_can_drain_in_manifest(
                 required_lora_sha256s=(never_activated,),
             )
     assert effective.managed_lora_sha256s == frozenset({draining})
+
+
+@pytest.mark.asyncio
+async def test_moss_is_demand_scoped_and_leaves_existing_anima_digest_intact(
+    manifest_database: tuple[Database, UUID],
+) -> None:
+    db, owner = manifest_database
+    original = _multi_family_baseline()
+    extra = tuple(
+        ModelArtifactSpec(
+            kind=kind,
+            logical_name=f"moss-{kind.value}",
+            target_filename=name,
+            sha256=sha,
+            exact_size_bytes=size,
+            max_size_bytes=size,
+            source_object_id=f"models/{name}",
+            source_object_version_id="v1",
+        )
+        for sha, (kind, name, size) in MOSS_STACK.items()
+    )
+    combined = create_artifact_manifest((*original.artifacts, *extra))
+    pending = await _add_managed(
+        db,
+        owner_id=owner,
+        index=177,
+        lifecycle=ManagedLoraLifecycle.PENDING_ACTIVATION,
+        activated=False,
+    )
+    for sha, family, kind in [
+        ("c" * 64, GenerationModelFamily.ANIMA, ModelArtifactKind.CHECKPOINT),
+        (MOSS_MODEL, GenerationModelFamily.MOSS, ModelArtifactKind.CHECKPOINT),
+        (MOSS_SNAPREF, GenerationModelFamily.MOSS, ModelArtifactKind.LORA),
+    ]:
+        await _add_family_approval(
+            db,
+            owner_id=owner,
+            sha256=sha,
+            name=(
+                MOSS_STACK[sha][1].removesuffix(".safetensors") if sha in MOSS_STACK else sha[:12]
+            ),
+            kind=kind,
+            family=family,
+        )
+    async with db.sessions() as session:
+
+        async def select_stack(baseline, model):
+            return await build_effective_artifact_manifest(
+                session,
+                baseline=baseline,
+                expected_bucket=BUCKET,
+                required_checkpoint_sha256=model,
+                required_lora_sha256s=(),
+            )
+
+        before = await select_stack(original, "c" * 64)
+        after = await select_stack(combined, "c" * 64)
+        assert before.manifest_json == after.manifest_json
+        pending_id = await session.scalar(
+            select(ManagedLoraArtifact.id).where(ManagedLoraArtifact.artifact_sha256 == pending)
+        )
+        assert pending_id is not None
+        activation = await build_effective_artifact_manifest(
+            session,
+            baseline=combined,
+            expected_bucket=BUCKET,
+            additional_artifact_ids=(pending_id,),
+            required_lora_sha256s=(),
+        )
+        assert {a.sha256 for a in activation.manifest.artifacts} == {
+            *(a.sha256 for a in original.artifacts),
+            pending,
+        }
+        assert valid_moss_stack((await select_stack(combined, MOSS_MODEL)).manifest.artifacts)
+        for missing in extra:
+            broken = create_artifact_manifest(tuple(a for a in combined.artifacts if a != missing))
+            with pytest.raises(ManagedArtifactManifestError):
+                await select_stack(broken, MOSS_MODEL)

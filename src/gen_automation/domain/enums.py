@@ -353,6 +353,7 @@ class GenerationModelFamily(StrEnum):
 
     ILLUSTRIOUS = "illustrious"
     ANIMA = "anima"
+    MOSS = "moss"
 
 
 class ModelArtifactFamily(StrEnum):
@@ -360,6 +361,7 @@ class ModelArtifactFamily(StrEnum):
 
     ILLUSTRIOUS = "illustrious"
     ANIMA = "anima"
+    MOSS = "moss"
     MINIMAX_H3 = "minimax_h3"
 
 
