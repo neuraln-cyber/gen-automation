@@ -57,8 +57,8 @@ from gen_automation.services.i2v_salad import (
     I2VSaladClient,
     I2VSaladConfig,
     I2VSaladConflictError,
+    I2VSubmissionScan,
     ensure_i2v_infrastructure_step,
-    find_i2v_submission,
     i2v_submission_metadata,
     observe_i2v_provider,
     parse_i2v_worker_output,
@@ -148,6 +148,7 @@ class I2VRuntime:
         self.input_builder = input_builder
         self.environment_provider = environment_provider
         self._runtime_prepared = False
+        self._scan: I2VSubmissionScan | None = None
 
     async def cycle_once(self, *, now: datetime | None = None) -> bool:
         return (await self.run_cycle(now=now)).changed
@@ -355,6 +356,23 @@ class I2VRuntime:
             ).all()
             return tuple((_job_snapshot(job), _attempt_snapshot(attempt)) for job, attempt in rows)
 
+    async def _lookup_submission(self, key: str) -> tuple[bool, SaladQueueJob | None]:
+        if self._scan is None or self._scan.submission_key != key:
+            self._scan = I2VSubmissionScan(key)
+        try:
+            complete, match = await self._scan.advance(
+                self.salad_client, queue_name=self.config.salad.queue_name
+            )
+        except SaladTransportError:
+            # Only completed pages have advanced the cursor.
+            raise
+        except Exception:
+            self._scan = None
+            raise
+        if complete:
+            self._scan = None
+        return complete, match
+
     async def _advance_attempt(
         self,
         job: I2VJobSnapshot,
@@ -376,23 +394,28 @@ class I2VRuntime:
                     raise
                 # A machine disappearing is not a job disappearing. Scan the queue
                 # by durable submission identity before changing the attempt.
-                remote = await find_i2v_submission(
-                    self.salad_client,
-                    queue_name=self.config.salad.queue_name,
-                    submission_key=submission_key,
-                )
+                complete, remote = await self._lookup_submission(submission_key)
+                if not complete:
+                    return "submission_scan_in_progress"
                 if remote is None:
                     if job.lease_owner != self.worker_id or attempt.worker_id != self.worker_id:
                         return _RESTART_RECONCILIATION_WAITING
                     return await self._record_provider_absence(job, attempt, now=now)
         else:
             state = attempt.request_metadata.get("submission_state")
-            if state in {"unknown", "submitting"}:
-                remote = await find_i2v_submission(
-                    self.salad_client,
-                    queue_name=self.config.salad.queue_name,
-                    submission_key=submission_key,
-                )
+            if state in {"unsubmitted", "prepared", "unknown", "submitting"}:
+                # Only a new claim has proof that no POST could have happened.
+                # Old controllers left "prepared" even after Salad accepted a
+                # job. Those rows and all ambiguous submissions still need a
+                # full identity search, including while paused or cancelling.
+                if not (
+                    job.state in {I2VJobState.CLAIMED, I2VJobState.CANCEL_REQUESTED}
+                    and attempt.state == I2VAttemptState.CREATED
+                    and attempt.request_metadata == _unsubmitted_metadata(submission_key)
+                ):
+                    complete, remote = await self._lookup_submission(submission_key)
+                    if not complete:
+                        return "submission_scan_in_progress"
                 if remote is None:
                     if _lease_expired(job, now=now):
                         return None
@@ -410,40 +433,6 @@ class I2VRuntime:
                         return "unsubmitted_cancellation_acknowledged"
                     if self._reviewed_lora_job_is_paused(job):
                         return _REVIEWED_LORA_PAUSED
-                    if not allow_submission:
-                        return "cost_guard_paused"
-                    return await self._submit_existing(job, attempt, now=now)
-            elif state == "prepared":
-                # A controller may have died after Salad accepted the POST but
-                # before its provider ID was persisted. Search the deterministic
-                # submission identity before any retry, including on the stable
-                # singleton after a process restart.
-                remote = await find_i2v_submission(
-                    self.salad_client,
-                    queue_name=self.config.salad.queue_name,
-                    submission_key=submission_key,
-                )
-                if remote is None:
-                    if job.lease_owner != self.worker_id or attempt.worker_id != self.worker_id:
-                        if _lease_expired(job, now=now):
-                            return None
-                        return _RESTART_RECONCILIATION_WAITING
-                    if _lease_expired(job, now=now):
-                        return None
-                    if job.state == I2VJobState.CANCEL_REQUESTED:
-                        async with self.sessions() as session:
-                            await acknowledge_i2v_cancellation(
-                                session,
-                                job_id=job.job_id,
-                                attempt_id=attempt.attempt_id,
-                                worker_id=self.worker_id,
-                                now=now,
-                            )
-                        return "unsubmitted_cancellation_acknowledged"
-                    if self._reviewed_lora_job_is_paused(job):
-                        return _REVIEWED_LORA_PAUSED
-                    # Reconcile the deterministic identity even during a hold,
-                    # but never submit to a worker undergoing replacement.
                     if not allow_submission:
                         return "cost_guard_paused"
                     return await self._submit_existing(job, attempt, now=now)
@@ -696,11 +685,7 @@ class I2VRuntime:
             claim.job,
             claim.attempt,
             provider_job_id=None,
-            updates={
-                "schema": "i2v-runtime-attempt/v1",
-                "submission_key": submission_key,
-                "submission_state": "prepared",
-            },
+            updates=_unsubmitted_metadata(submission_key),
             now=now,
         )
         # Submission is deliberately deferred to the next cycle: claiming is this
@@ -758,6 +743,16 @@ class I2VRuntime:
             attempt_id=attempt.attempt_id,
             submission_key=submission_key,
             request_sha256=job.request_sha256,
+        )
+        # Consume the first-send proof durably *before* crossing the network.
+        # A timeout, process death or lost response must never grant a second
+        # fast path. Do not hold database locks while talking to Salad.
+        await self._record_attempt_metadata(
+            job,
+            attempt,
+            provider_job_id=None,
+            updates={"submission_state": "submitting"},
+            now=now,
         )
         try:
             remote = await self.salad_client.create_job(
@@ -929,6 +924,15 @@ class I2VRuntime:
             )
             if row is None or durable_job is None:
                 raise I2VRuntimeError("I2V attempt changed concurrently")
+            if updates.get("submission_state") in {"unsubmitted", "submitting"} and (
+                durable_job.state != I2VJobState.CLAIMED
+                or durable_job.attempt_count != attempt.attempt_no
+                or row.state != I2VAttemptState.CREATED
+                or row.worker_id != self.worker_id
+                or row.provider_job_id is not None
+                or row.request_metadata != attempt.request_metadata
+            ):
+                raise I2VRuntimeError("I2V submission changed concurrently")
             row.provider_job_id = provider_job_id
             row.request_metadata = metadata
             row.updated_at = now
@@ -1061,6 +1065,14 @@ class I2VRuntime:
         except ValueError:
             return False
         return now >= idle_at + timedelta(seconds=idle_seconds)
+
+
+def _unsubmitted_metadata(submission_key: str) -> JSONObject:
+    return {
+        "schema": "i2v-runtime-attempt/v1",
+        "submission_key": submission_key,
+        "submission_state": "unsubmitted",
+    }
 
 
 def _submission_key(job: I2VJobSnapshot, attempt: I2VAttemptSnapshot) -> str:

@@ -144,6 +144,7 @@ class FakeRuntimeSalad:
         self.provider_mutations: list[str] = []
         self.stopped_group_names: list[str] = []
         self.submission_calls = 0
+        self.history_pages: list[int] = []
         self.raise_ambiguous_once = False
         self.last_input: JSONValue = None
 
@@ -223,6 +224,7 @@ class FakeRuntimeSalad:
         page: int = 1,
         page_size: int = 25,
     ) -> SaladQueueJobPage:
+        self.history_pages.append(page)
         jobs = tuple(self.jobs.values())
         start = (page - 1) * page_size
         return SaladQueueJobPage(items=jobs[start : start + page_size])
@@ -454,7 +456,7 @@ async def test_startup_cost_guard_survives_restart_and_preserves_queue(
         assert deployment.deployment_metadata["cost_guard_stopped_at"]
 
 
-@pytest.mark.parametrize("submission_state", ["prepared", "submitting", "unknown"])
+@pytest.mark.parametrize("submission_state", ["unsubmitted", "prepared", "submitting", "unknown"])
 async def test_hold_preserves_prepared_attempt_and_resumes_once_after_release(
     runtime_database: tuple[Database, UUID, UUID],
     submission_state: str,
@@ -554,6 +556,54 @@ async def test_execution_cost_guard_cancels_then_stops_without_retry_spend(
     assert (await _durable_job(database, job_id))[0].last_error_code == "execution_timeout"
 
 
+async def test_first_post_skips_history_but_crash_after_acceptance_requires_scan(
+    runtime_database: tuple[Database, UUID, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database, owner_id, input_id = runtime_database
+    job_id = await _queue_job(database, owner_id=owner_id, input_id=input_id)
+    client = FakeRuntimeSalad()
+    runtime = _runtime(database, client)
+    await runtime.run_cycle(now=_NOW)
+    await runtime.run_cycle(now=_NOW + timedelta(seconds=1))
+    send = client.create_job
+
+    async def crash(*args, **kwargs):
+        _, attempt = await _durable_job(database, job_id)
+        assert attempt.request_metadata["submission_state"] == "submitting"
+        await send(*args, **kwargs)
+        raise RuntimeError("interrupted before receipt")
+
+    monkeypatch.setattr(client, "create_job", crash)
+    with pytest.raises(RuntimeError, match="interrupted before receipt"):
+        await _runtime(database, client).run_cycle(now=_NOW + timedelta(seconds=2))
+    assert client.history_pages == []
+    assert client.submission_calls == 1
+    restarted = _runtime(database, client)
+    await restarted.run_cycle(now=_NOW + timedelta(seconds=3))
+    assert client.history_pages == [1]
+    assert client.submission_calls == 1
+    _, recovered = await _durable_job(database, job_id)
+    assert recovered.provider_job_id == str(next(iter(client.jobs)))
+
+
+async def test_old_snapshot_cannot_submit_after_another_cycle_sent_the_job(
+    runtime_database: tuple[Database, UUID, UUID],
+) -> None:
+    database, owner_id, input_id = runtime_database
+    await _queue_job(database, owner_id=owner_id, input_id=input_id)
+    client = FakeRuntimeSalad()
+    runtime = _runtime(database, client)
+    await runtime.run_cycle(now=_NOW)
+    await runtime.run_cycle(now=_NOW + timedelta(seconds=1))
+    (snapshot,) = await runtime._active_attempts()
+    await runtime.run_cycle(now=_NOW + timedelta(seconds=2))
+    with pytest.raises(I2VRuntimeError, match="submission changed concurrently"):
+        await runtime._advance_attempt(*snapshot, now=_NOW + timedelta(seconds=3))
+    assert client.submission_calls == 1
+    assert not client.history_pages
+
+
 async def test_ambiguous_post_is_recovered_before_any_resubmit(
     runtime_database: tuple[Database, UUID, UUID],
 ) -> None:
@@ -568,13 +618,68 @@ async def test_ambiguous_post_is_recovered_before_any_resubmit(
     unknown = await runtime.run_cycle(now=_NOW + timedelta(seconds=2))
     assert unknown.action == "submission_unknown"
     assert client.submission_calls == 1
+    assert not client.history_pages
 
     recovered = await runtime.run_cycle(now=_NOW + timedelta(seconds=3))
     assert recovered.action == "provider_pending_observed"
+    assert client.history_pages == [1]
     assert client.submission_calls == 1
     job, attempt = await _durable_job(database, job_id)
     assert job.state == I2VJobState.CLAIMED
     assert attempt is not None and attempt.provider_job_id == str(next(iter(client.jobs)))
+
+
+@pytest.mark.parametrize("position", ["early", "late", "absent"])
+async def test_recovery_continues_history_without_posting_on_partial_or_timed_out_scan(
+    runtime_database: tuple[Database, UUID, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+    position: str,
+) -> None:
+    database, owner_id, input_id = runtime_database
+    job_id = await _queue_job(database, owner_id=owner_id, input_id=input_id)
+    client = FakeRuntimeSalad()
+    runtime = _runtime(database, client)
+    client.raise_ambiguous_once = True
+    for second in range(3):
+        await runtime.run_cycle(now=_NOW + timedelta(seconds=second))
+    (original,) = client.jobs.values()
+    client.jobs.clear()
+    if position == "early":
+        client.jobs[original.id] = original
+    for _ in range(50):
+        other = replace(original, id=uuid4(), metadata={})
+        client.jobs[other.id] = other
+    if position == "late":
+        client.jobs[original.id] = original
+
+    times = iter(range(0, 1000, 25))
+    monkeypatch.setattr("gen_automation.services.i2v_salad.monotonic", lambda: next(times))
+    partial = await runtime.run_cycle(now=_NOW + timedelta(seconds=3))
+    assert partial.action == "submission_scan_in_progress"
+    assert client.history_pages == [1]
+    original_list = client.list_jobs
+
+    async def timeout(*args, **kwargs):
+        assert kwargs["page"] == 2
+        raise SaladTransportError("timeout")
+
+    monkeypatch.setattr(client, "list_jobs", timeout)
+    with pytest.raises(SaladTransportError):
+        await runtime.run_cycle(now=_NOW + timedelta(seconds=4))
+    monkeypatch.setattr(client, "list_jobs", original_list)
+    partial = await runtime.run_cycle(now=_NOW + timedelta(seconds=5))
+    assert partial.action == "submission_scan_in_progress"
+    assert client.submission_calls == 1
+    assert (await _durable_job(database, job_id))[1].provider_job_id is None
+    await runtime.run_cycle(now=_NOW + timedelta(seconds=6))
+    assert client.history_pages == [1, 2, 3]
+    _, attempt = await _durable_job(database, job_id)
+    if position == "absent":
+        assert client.submission_calls == 2
+        assert attempt.provider_job_id is not None
+    else:
+        assert client.submission_calls == 1
+        assert attempt.provider_job_id == str(original.id)
 
 
 async def test_current_owner_retries_only_after_unknown_submission_scan_is_empty(
@@ -850,7 +955,7 @@ async def test_restart_with_unbound_absent_provider_waits_then_recovers_without_
     assert (await legacy.run_cycle(now=_NOW + timedelta(seconds=1))).action == "job_claimed"
     claimed_job, claimed_attempt = await _durable_job(database, job_id)
     assert claimed_attempt is not None and claimed_attempt.provider_job_id is None
-    assert claimed_attempt.request_metadata["submission_state"] == "prepared"
+    assert claimed_attempt.request_metadata["submission_state"] == "unsubmitted"
 
     singleton = _runtime(database, client, worker_id=I2V_SINGLETON_WORKER_ID)
     waiting = await singleton.run_cycle(now=_NOW + timedelta(seconds=2))
@@ -1233,6 +1338,7 @@ async def test_prefetch_three_leaves_rest_editable_in_postgresql_fifo(
     queued = [job for job in jobs if job.state == I2VJobState.QUEUED]
     assert len(queued) == 2
     assert [job.queue_position for job in queued] == [1, 2]
+    assert not client.history_pages
 
 
 def _gpu() -> SaladGpuClass:
