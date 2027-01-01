@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from gen_automation.domain.i2v import I2VWorkerDeploymentState
-from gen_automation.integrations.salad.errors import SaladAPIError
+from gen_automation.integrations.salad.errors import SaladAPIError, SaladProtocolError
 from gen_automation.integrations.salad.models import (
     SaladContainerGroup,
     SaladContainerGroupInstance,
@@ -441,6 +441,19 @@ async def test_submission_recovery_scans_all_pages_before_resubmit() -> None:
         submission_key="wanted",
     )
     assert found is wanted
+
+
+@pytest.mark.parametrize("repeat", [True, False])
+async def test_recovery_refuses_overlapping_pages_or_multiple_remote_matches(repeat: bool) -> None:
+    client = FakeSalad()
+    first = _job(submission_key="wanted")
+    client.jobs = (
+        first,
+        *(_job(submission_key=f"other-{index}") for index in range(24)),
+        first if repeat else _job(submission_key="wanted"),
+    )
+    with pytest.raises(SaladProtocolError if repeat else I2VSaladConflictError):
+        await find_i2v_submission(client, queue_name="i2v-dasiwa-v1", submission_key="wanted")
 
 
 def test_pending_is_never_evidence_of_started_inference() -> None:

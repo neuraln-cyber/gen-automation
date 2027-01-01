@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from re import fullmatch
+from time import monotonic
 from typing import Protocol
 from uuid import UUID
 
@@ -427,37 +428,67 @@ async def observe_i2v_provider(
     )
 
 
+@dataclass
+class I2VSubmissionScan:
+    """One exhaustive lookup. Keep only IDs between bounded controller cycles."""
+
+    submission_key: str
+    page_number: int = 1
+    seen: set[UUID] = field(default_factory=set)
+    match_id: UUID | None = None
+
+    async def advance(
+        self, client: I2VSaladClient, *, queue_name: str
+    ) -> tuple[bool, SaladQueueJob | None]:
+        # The controller has a 120s cycle deadline shared with other API calls.
+        # A partial scan is never proof of absence. Resume at the next unread
+        # page, including after a transport timeout. Restart from zero on reboot.
+        deadline = monotonic() + 20
+        while True:
+            page = await client.list_jobs(
+                queue_name, page=self.page_number, page_size=SALAD_QUEUE_JOB_PAGE_SIZE
+            )
+            ids = {job.id for job in page.items}
+            if len(ids) != len(page.items) or self.seen.intersection(ids):
+                raise SaladProtocolError("Salad queue pagination repeated a job")
+            match = None
+            for job in page.items:
+                if job.metadata.get("submission_key") == self.submission_key:
+                    if self.match_id is not None:
+                        raise I2VSaladConflictError(
+                            "an I2V submission key matched multiple provider jobs"
+                        )
+                    self.match_id = job.id
+                    match = job
+            if len(page.items) < SALAD_QUEUE_JOB_PAGE_SIZE:
+                if self.match_id is not None and match is None:
+                    # An earlier page may now be stale. Re-read only that job.
+                    match = await client.get_job(queue_name, self.match_id)
+                    if (
+                        match.id != self.match_id
+                        or match.metadata.get("submission_key") != self.submission_key
+                    ):
+                        raise I2VSaladConflictError("I2V submission identity changed during scan")
+                return True, match
+            self.seen.update(ids)
+            self.page_number += 1
+            if monotonic() >= deadline:
+                return False, None
+
+
 async def find_i2v_submission(
     client: I2VSaladClient,
     *,
     queue_name: str,
     submission_key: str,
 ) -> SaladQueueJob | None:
-    """Exhaustively scan the provider queue before an uncertain POST is repeated."""
+    """Exhaust an identity lookup for callers without a controller cycle budget."""
 
-    matches: list[SaladQueueJob] = []
-    previous_page_ids: tuple[UUID, ...] | None = None
-    page_number = 1
+    scan = I2VSubmissionScan(submission_key)
     while True:
-        page = await client.list_jobs(
-            queue_name,
-            page=page_number,
-            page_size=SALAD_QUEUE_JOB_PAGE_SIZE,
-        )
-        page_ids = tuple(job.id for job in page.items)
-        if page_ids and page_ids == previous_page_ids:
-            raise SaladProtocolError("Salad queue pagination repeated a page")
-        previous_page_ids = page_ids
-        matches.extend(
-            job for job in page.items if job.metadata.get("submission_key") == submission_key
-        )
-        if len(page.items) < SALAD_QUEUE_JOB_PAGE_SIZE:
-            break
-        page_number += 1
-    unique = {job.id: job for job in matches}
-    if len(unique) > 1:
-        raise I2VSaladConflictError("an I2V submission key matched multiple provider jobs")
-    return next(iter(unique.values()), None)
+        complete, match = await scan.advance(client, queue_name=queue_name)
+        if complete:
+            return match
 
 
 def parse_i2v_worker_output(value: JSONValue) -> I2VOutputRegistration:
